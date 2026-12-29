@@ -38,4 +38,3 @@ The full process is in [Pull Request Process](CONTRIBUTING.md#pull-request-proce
 
 - [README.md](README.md) describes the service, its API, its database schema and the simulated providers.
 - [CONTRIBUTING.md](CONTRIBUTING.md) holds the setup, test and pull request steps, the code conventions and the checklist for adding a channel.
-- `docs/solution-structure.md` is the original plan and does not match the code: it names a `NotifyHub.sln` file and a controller-based API that do not exist. Follow the code and `CONTRIBUTING.md` instead.
