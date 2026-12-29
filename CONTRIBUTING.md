@@ -1,6 +1,6 @@
 # Contributing to NotifyHub
 
-Thanks for taking the time to look at this project. This document covers how to get started, the conventions used throughout the codebase, and what to keep in mind before opening a PR.
+Thanks for taking the time to look at this project. This document covers how to get started, how to run the tests, the conventions used throughout the codebase, and what to keep in mind before opening a PR. The [README](README.md) describes what NotifyHub does: the API, the database schema, the simulated providers and the architecture.
 
 ---
 
@@ -16,93 +16,99 @@ Thanks for taking the time to look at this project. This document covers how to 
 
 ## Getting Started
 
-**Prerequisites:** Docker (or Podman with `podman-compose`), .NET 10 SDK, Node.js 22. No provider credentials are needed; the channel senders are simulated fake providers.
+**Prerequisites:** .NET 10 SDK, Node.js 22 (for the demo), and Docker with Compose or Podman with `podman-compose`. No provider credentials are needed; the channel senders are simulated.
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/notify-hub.git
 cd notify-hub
-
-# Start all services (API, workers, PostgreSQL, RabbitMQ, demo UI)
-docker compose up --build
 ```
 
-The API will be available at `http://localhost:5000` and the demo UI at `http://localhost:5173`.
+To run the whole system (API, workers, PostgreSQL, RabbitMQ and demo UI), follow [Try It Locally](README.md#try-it-locally) in the README.
 
-To run the API locally outside Docker (e.g., for faster iteration):
+To work on the API outside Docker, start only the infrastructure and run the API from its project folder:
 
 ```bash
-# Start only infrastructure
-docker compose up postgres rabbitmq -d
+docker compose up -d postgres rabbitmq
+# or, with Podman: podman-compose up -d postgres rabbitmq
 
-# Run the API
 cd src/NotifyHub.Api
 dotnet run
 ```
+
+The API then uses the settings in `appsettings.Development.json`, which point at `localhost`, and listens on `http://localhost:5248` (`Properties/launchSettings.json`). Port 5000 is used only by the Compose setup.
 
 ---
 
 ## Running Tests
 
 ```bash
-# All tests (unit + integration)
-dotnet test
-
-# Unit tests only
+# Unit tests: no infrastructure needed
 dotnet test tests/NotifyHub.Tests.Unit
 
-# Integration tests only (requires PostgreSQL and RabbitMQ from compose)
-docker compose up postgres rabbitmq -d
+# Integration tests: needs PostgreSQL and RabbitMQ from compose
+docker compose up -d postgres rabbitmq
+# or, with Podman: podman-compose up -d postgres rabbitmq
 dotnet test tests/NotifyHub.Tests.Integration
+
+# Unit and integration tests together
+dotnet test
 ```
 
-Integration tests connect to the compose-managed PostgreSQL (`localhost:5432`) and RabbitMQ (`localhost:5672`, management API `localhost:15672`); they do not use Testcontainers. Run `docker compose up postgres rabbitmq -d` (or `podman-compose up -d postgres rabbitmq`) before running them. The test fixture hosts the API and all three workers in-process.
+`dotnet test` without a project runs both suites, so it needs the infrastructure too.
+
+The integration tests do not use Testcontainers. They connect to the compose-managed PostgreSQL (`localhost:5432`) and RabbitMQ (`localhost:5672`, management API `localhost:15672`), and they host the API and all three workers in-process. Stop the compose workers first if the full stack is running, because they read from the same queues as the tests.
+
+New functionality is written test-first: write the failing test, then the code that makes it pass.
 
 ---
 
 ## Code Conventions
 
-**Project structure:** The solution uses a vertical slice approach inside the API. Each endpoint lives in its own file under `src/NotifyHub.Api/Endpoints/` and implements `IEndpoint`. New endpoints are auto-registered via reflection — no manual registration needed.
+**Project structure:** The API uses vertical slices. Each endpoint lives in its own file under `src/NotifyHub.Api/Endpoints/` and implements `IEndpoint`. New endpoints are registered automatically at startup, so they need no manual registration. See [ADR 002](docs/adr/002-vertical-slice-architecture.md).
 
 **Naming:**
 - Files and classes: `PascalCase`
 - Private fields: `_camelCase`
 - Endpoints: named after the operation, e.g. `CreateNotificationEndpoint`, `GetNotificationEndpoint`
 
-**Database:** Use EF Core Fluent API for all configuration. Do not use Data Annotations. New columns or tables require a migration:
+**Database:** Use the EF Core Fluent API for all configuration (`IEntityTypeConfiguration<T>` classes in `src/NotifyHub.Infrastructure/Persistence/EntityConfigurations/`). Do not use Data Annotations. New columns or tables require a migration, created with the `dotnet ef` tool:
 
 ```bash
 cd src/NotifyHub.Infrastructure
 dotnet ef migrations add <MigrationName> --startup-project ../NotifyHub.Api
 ```
 
-**Workers:** Each worker handler implements `IHandleMessages<T>` and `IHandleMessages<IFailed<T>>` (Rebus) and delegates to the shared `NotificationDeliveryProcessor` in `NotifyHub.Worker.Common`. Delivery updates go through the repository (`MarkDeliverySentAsync`, `RecordDeliveryAttemptFailureAsync`, `MarkDeliveryFailedAsync`), which refreshes the aggregate status with optimistic concurrency retries — do not add new dependencies between workers.
+**Workers:** Each worker handler implements `IHandleMessages<T>` and `IHandleMessages<IFailed<T>>` (Rebus) and delegates to the shared `NotificationDeliveryProcessor` in `NotifyHub.Worker.Common`. Each worker's `WorkerHost.cs` configures Rebus with `maxDeliveryAttempts: 3` and second-level retries enabled. Do not add dependencies between workers.
 
-**Error handling:** Handlers record a failed attempt and let the provider exception propagate so Rebus retries (configured at `maxDeliveryAttempts: 3`, with second-level retries enabled). The `IFailed<T>` handler marks the delivery `failed` and rethrows so Rebus moves the message to the channel's error queue. Already-sent deliveries are skipped on redelivery. The fake senders simulate failures for recipients containing `transient-fail` or `permanent-fail` (see README).
+**Delivery updates:** Delivery updates go through the repository (`MarkDeliverySentAsync`, `RecordDeliveryAttemptFailureAsync`, `MarkDeliveryFailedAsync`). These methods refresh the aggregate status and retry when another writer changed the same notification in the meantime; `Notification.Version` is the optimistic concurrency token.
+
+**Error handling:** When the provider call fails, the handler records the failed attempt and lets the exception propagate, so that Rebus retries the message. The `IFailed<T>` handler marks the delivery `failed` and rethrows, so that Rebus moves the message to the channel's error queue. Keep both behaviors when you change a handler: a swallowed exception ends the retries. Deliveries that are already `sent` are skipped when their message is delivered again. The README shows the resulting flow, including the recipients that simulate failures, under [Delivery Providers (simulated)](README.md#delivery-providers-simulated).
 
 ---
 
 ## Adding a New Notification Channel
 
-The system is designed so that adding a new channel (e.g., Telegram) requires no database schema changes. Here is the full checklist:
+A new channel (for example, Telegram) needs no database schema change as long as the existing `notification_deliveries` columns are enough: recipient, status, retry count, last error and timestamps.
 
-1. **Add the channel to the `Channel` enum** in `NotifyHub.Core/Enums/Channel.cs`
-2. **Define a message type** in `NotifyHub.Contracts/` (e.g., `SendTelegramMessage.cs`)
-3. **Publish the message** in `CreateNotificationEndpoint.cs` alongside the existing channel dispatch logic
-4. **Create a new Worker project** under `src/` following the pattern of `NotifyHub.Worker.Email`:
-   - Add a sender interface and fake sender implementation
-   - Add a handler implementing `IHandleMessages<SendTelegramMessage>` and `IHandleMessages<IFailed<SendTelegramMessage>>` that delegates to `NotificationDeliveryProcessor`
-   - Configure Rebus with the new queue name (e.g., `telegram-notifications`) and error queue (`telegram-notifications-error`), with `maxDeliveryAttempts: 3` and `secondLevelRetriesEnabled: true`
-5. **Add the worker to `compose.yml`** and `NotifyHub.slnx`, and add the shared project copy steps to its Dockerfile if needed; `NotifyHub.Worker.Common` is already shared
-6. **Add tests** for the handler in `tests/`
+1. Add the channel to the `Channel` enum in `src/NotifyHub.Core/Enums/Channel.cs`.
+2. Define a message type in `src/NotifyHub.Contracts/Messages/`, following `SendEmailMessage`.
+3. Publish the message from `CreateNotificationEndpoint.cs`, and map the message type to its queue in the Rebus routing in `src/NotifyHub.Api/Program.cs`.
+4. Create a worker project under `src/` that follows the pattern of `NotifyHub.Worker.Email`:
+   - Add a sender interface and a fake sender implementation.
+   - Add a handler that implements `IHandleMessages<SendTelegramMessage>` and `IHandleMessages<IFailed<SendTelegramMessage>>` and delegates to `NotificationDeliveryProcessor`.
+   - Configure Rebus in `WorkerHost.cs` with the queue name (for example, `telegram-notifications`) and its error queue (`telegram-notifications-error`), with `maxDeliveryAttempts: 3` and `secondLevelRetriesEnabled: true`.
+5. Add the worker to `compose.yml` and `NotifyHub.slnx`, copy `NotifyHub.Worker.Common` in its Dockerfile as the other worker Dockerfiles do, and add a project reference to it from the test projects that use it.
+6. Add tests for the handler in `tests/`.
 
-The existing `notification_deliveries` columns cover recipient, status, retry count, last error, and timestamps, so a new channel using those fields needs no schema migration. There is no JSON metadata column for channel-specific fields; add a migration with `dotnet ef` if a channel needs additional columns.
+There is no JSON metadata column for channel-specific fields. A channel that needs to store more than the existing columns needs a migration (see [Code Conventions](#code-conventions)).
 
 ---
 
 ## Pull Request Process
 
-- Branch off `main` and name your branch descriptively: `feat/telegram-channel`, `fix/unread-count-query`
-- Keep commits focused. One logical change per commit.
-- Run `dotnet test` before pushing — PRs with failing tests will not be reviewed.
-- Include a short description of *what* changed and *why* in the PR body.
-- For significant changes, reference or update the relevant section of [PRD.md](./PRD.md) or the [ADRs](./docs/adr/).
+- Branch off `main` and name the branch `<type>/<short-description>`, for example `feat/telegram-channel` or `fix/unread-count-query`. Never commit directly to `main`.
+- Use [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(api): add notification API endpoints`, and keep each commit to one logical change.
+- Run `dotnet test` before pushing. CI runs the unit tests, the integration tests and the demo build, and a pull request needs all of them to pass.
+- Open the pull request against `main`. Describe in its body what changed and why.
+- For a significant change, reference or update the relevant section of [PRD.md](./PRD.md) or the [ADRs](./docs/adr/).
+- Pull requests are merged with a squash or a merge commit, never with a rebase merge.
