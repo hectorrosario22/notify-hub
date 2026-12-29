@@ -110,5 +110,5 @@ There is no JSON metadata column for channel-specific fields. A channel that nee
 - Use [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(api): add notification API endpoints`, and keep each commit to one logical change.
 - Run `dotnet test` before pushing. CI runs the unit tests, the integration tests and the demo build, and a pull request needs all of them to pass.
 - Open the pull request against `main`. Describe in its body what changed and why.
-- For a significant change, reference or update the relevant section of [PRD.md](./PRD.md) or the [ADRs](./docs/adr/).
+- For a significant change, reference or update the relevant [ADR](./docs/adr/).
 - Pull requests are merged with a squash or a merge commit, never with a rebase merge.

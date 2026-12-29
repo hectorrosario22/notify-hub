@@ -37,7 +37,7 @@ The full process is in [Pull Request Process](CONTRIBUTING.md#pull-request-proce
 ## Boundaries
 
 - Ask before changing a decision recorded in [docs/adr/](docs/adr/), for example by sending push through RabbitMQ.
-- Ask before adding a feature that `PRD.md` lists as out of scope.
+- Ask before adding a feature that [README.md](README.md#overview) lists as out of scope.
 
 ## Documents
 
