@@ -98,6 +98,8 @@ curl -X POST http://localhost:5000/notifications \
 - Failed provider attempts are recorded and rethrown so Rebus retries the message. After 3 attempts the delivery is marked `failed` and the message is moved to the channel's error queue.
 - The aggregate notification status is recalculated from its deliveries. Concurrent worker updates use an optimistic concurrency token (`version`) and are retried so the final aggregate status is not lost.
 
+NotifyHub is a local demo, so high availability and production infrastructure are non-goals. Also deliberately out of scope for v1 are user management, authentication and authorization, notification templates, scheduled notifications, notification preferences (per-channel opt-in and opt-out), delivery webhooks and multi-tenancy.
+
 ## Architecture
 
 ```mermaid

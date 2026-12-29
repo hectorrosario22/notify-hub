@@ -9,7 +9,7 @@
 
 The project requires a .NET abstraction layer over RabbitMQ to avoid coupling Worker Services directly to the broker's client library (`RabbitMQ.Client`). The two most common options in the .NET ecosystem are MassTransit and Rebus.
 
-MassTransit was the initial choice documented in the PRD, but was replaced during implementation.
+MassTransit was the initial choice, but was replaced during implementation.
 
 ---
 
