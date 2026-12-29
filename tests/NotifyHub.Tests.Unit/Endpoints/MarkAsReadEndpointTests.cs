@@ -26,19 +26,18 @@ public class MarkAsReadEndpointTests
     {
         var notification = Notification.Create(Guid.NewGuid(), "Title", "Body",
             new Dictionary<Channel, string> { { Channel.Push, "device-token" } });
-        _repository.GetByIdAsync(notification.Id, Arg.Any<CancellationToken>()).Returns(notification);
+        _repository.MarkAsReadAsync(notification.Id, Arg.Any<CancellationToken>()).Returns(notification);
 
         var result = await MarkAsReadEndpoint.HandleAsync(notification.Id, _repository, _hubContext, CancellationToken.None);
 
         Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.NoContent>(result);
-        Assert.True(notification.IsRead);
-        await _repository.Received(1).UpdateAsync(notification, Arg.Any<CancellationToken>());
+        await _repository.Received(1).MarkAsReadAsync(notification.Id, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task HandleAsync_NonExistent_Returns404()
     {
-        _repository.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((Notification?)null);
+        _repository.MarkAsReadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((Notification?)null);
 
         var result = await MarkAsReadEndpoint.HandleAsync(Guid.NewGuid(), _repository, _hubContext, CancellationToken.None);
 
@@ -50,7 +49,7 @@ public class MarkAsReadEndpointTests
     {
         var notification = Notification.Create(Guid.NewGuid(), "Title", "Body",
             new Dictionary<Channel, string> { { Channel.Push, "device-token" } });
-        _repository.GetByIdAsync(notification.Id, Arg.Any<CancellationToken>()).Returns(notification);
+        _repository.MarkAsReadAsync(notification.Id, Arg.Any<CancellationToken>()).Returns(notification);
         _repository.GetUnreadCountAsync(notification.RecipientUserId, Arg.Any<CancellationToken>()).Returns(3);
 
         await MarkAsReadEndpoint.HandleAsync(notification.Id, _repository, _hubContext, CancellationToken.None);

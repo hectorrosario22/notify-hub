@@ -18,7 +18,7 @@ This file provides guidance to AI agents when working with code in this reposito
 | RabbitMQ / Rebus integration | ✅ Complete — one-way publishing from API, handlers in workers with retries and error queues |
 | Worker Services (Email, SMS, WhatsApp) | ✅ Complete — simulated fake senders with Rebus handlers |
 | Unit tests | ✅ 105 tests passing |
-| Integration tests | ✅ 12 tests passing (compose-managed PostgreSQL + RabbitMQ, API + workers hosted in-process) |
+| Integration tests | ✅ 14 tests passing (compose-managed PostgreSQL + RabbitMQ, API + workers hosted in-process) |
 | Dockerfiles | ✅ Complete — multi-stage for API (aspnet) and workers (runtime) |
 | Demo UI (M5) | ✅ Complete — Vite app in `demo/` |
 
@@ -213,7 +213,6 @@ Adding a new channel (e.g. Telegram) requires a new message contract, RabbitMQ q
 All infrastructure runs via docker compose:
 
 ```bash
-cp .env.example .env     # optional: compose.yml already defines the same local PostgreSQL/RabbitMQ defaults
 docker compose up -d --build  # starts PostgreSQL, RabbitMQ, API (port 5000), 3 workers, demo (port 5173)
 ```
 

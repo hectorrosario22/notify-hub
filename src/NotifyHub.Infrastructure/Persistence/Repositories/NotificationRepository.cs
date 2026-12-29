@@ -51,11 +51,15 @@ internal sealed class NotificationRepository(NotifyHubDbContext context) : INoti
         await context.SaveChangesAsync(ct);
     }
 
-    public async Task UpdateAsync(Notification notification, CancellationToken ct = default)
-    {
-        context.Notifications.Update(notification);
-        await context.SaveChangesAsync(ct);
-    }
+    public Task<Notification?> MarkAsReadAsync(Guid id, CancellationToken ct = default)
+        => UpdateWithRetryAsync(
+            id,
+            notification =>
+            {
+                notification.MarkAsRead();
+                return true;
+            },
+            ct);
 
     public Task<bool> MarkDeliverySentAsync(
         Guid notificationId,
@@ -90,37 +94,49 @@ internal sealed class NotificationRepository(NotifyHubDbContext context) : INoti
         Guid deliveryId,
         Action<NotificationDelivery> updateDelivery,
         CancellationToken ct)
+        => await UpdateWithRetryAsync(
+            notificationId,
+            notification =>
+            {
+                var delivery = notification.Deliveries.FirstOrDefault(d => d.Id == deliveryId);
+                if (delivery is null)
+                    return false;
+
+                updateDelivery(delivery);
+                notification.RefreshStatus();
+                return true;
+            },
+            ct) is not null;
+
+    /// <summary>
+    /// Applies <paramref name="update"/> to the current state of the notification and saves it.
+    /// Returns null when the notification does not exist or <paramref name="update"/> returns false.
+    /// </summary>
+    private async Task<Notification?> UpdateWithRetryAsync(
+        Guid notificationId,
+        Func<Notification, bool> update,
+        CancellationToken ct)
     {
         const int maxAttempts = 10;
 
         for (var attempt = 1; ; attempt++)
         {
             // Start from fresh state on every attempt so a conflict retry reapplies the change
-            // to the aggregate loaded after the concurrent worker committed.
+            // to the aggregate loaded after the concurrent writer committed.
             context.ChangeTracker.Clear();
 
-            var notification = await context.Notifications
-                .Include(n => n.Deliveries)
-                .FirstOrDefaultAsync(n => n.Id == notificationId, ct);
-
-            if (notification is null)
-                return false;
-
-            var delivery = notification.Deliveries.FirstOrDefault(d => d.Id == deliveryId);
-            if (delivery is null)
-                return false;
-
-            updateDelivery(delivery);
-            notification.RefreshStatus();
+            var notification = await GetByIdAsync(notificationId, ct);
+            if (notification is null || !update(notification))
+                return null;
 
             try
             {
                 await context.SaveChangesAsync(ct);
-                return true;
+                return notification;
             }
             catch (DbUpdateConcurrencyException) when (attempt < maxAttempts)
             {
-                // Another worker updated the same notification first; reload and reapply.
+                // Another writer updated the same notification first; reload and reapply.
             }
         }
     }

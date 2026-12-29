@@ -22,9 +22,6 @@ Thanks for taking the time to look at this project. This document covers how to 
 git clone https://github.com/YOUR_USERNAME/notify-hub.git
 cd notify-hub
 
-# Copy environment config
-cp .env.example .env
-
 # Start all services (API, workers, PostgreSQL, RabbitMQ, demo UI)
 docker compose up --build
 ```

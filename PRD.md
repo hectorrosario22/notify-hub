@@ -180,4 +180,4 @@ The following are explicitly out of scope for v1 and may be considered for futur
 | M3 — Async workers | RabbitMQ setup, Rebus, Email/SMS/WhatsApp workers |
 | M4 — Read state & listing | Remaining endpoints, unread count, pagination |
 | M5 — Demo UI | Minimal frontend: UUID generator, notification form, bell icon, deliveries tab |
-| M6 — Polish | README finalization, `.env.example`, CONTRIBUTING.md, AGENTS.md |
+| M6 — Polish | README finalization, CONTRIBUTING.md, AGENTS.md |

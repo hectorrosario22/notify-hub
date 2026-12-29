@@ -306,7 +306,7 @@ Retry and failure flow:
 
 ## Running the Demo
 
-No provider credentials are needed. `.env.example` only lists the local PostgreSQL/RabbitMQ values already used by `compose.yml`; you can copy it to `.env` if you want to override them for your own compose setup.
+No provider credentials or `.env` file are needed: `compose.yml` contains the local PostgreSQL and RabbitMQ values.
 
 Using Docker Compose:
 

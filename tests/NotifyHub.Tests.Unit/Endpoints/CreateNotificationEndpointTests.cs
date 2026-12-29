@@ -302,6 +302,5 @@ public class CreateNotificationEndpointTests
         Assert.NotNull(persisted);
         Assert.Equal(DeliveryStatus.Sent, persisted!.Deliveries.Single(d => d.Channel == Channel.Push).Status);
         await _repository.Received(1).AddAsync(Arg.Any<Notification>(), Arg.Any<CancellationToken>());
-        await _repository.DidNotReceive().UpdateAsync(Arg.Any<Notification>(), Arg.Any<CancellationToken>());
     }
 }

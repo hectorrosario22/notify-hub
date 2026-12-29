@@ -190,7 +190,6 @@ demo/
 ```
 notify-hub/
 ├── NotifyHub.sln
-├── .env.example
 ├── compose.yml
 ├── .editorconfig
 ├── docs/
