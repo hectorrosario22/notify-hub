@@ -320,7 +320,7 @@ Using Docker Compose:
 4. The form has a sample notification and all four channels selected. Choose a simulated provider response, then send it; each send uses a unique recipient.
 5. Follow each channel's delivery state in the progress ledger. Worker delivery updates are polled from the API; push and unread-count changes also arrive through SignalR.
 6. The inbox lists notifications sent through any channel. Only notifications with a push delivery can be unread or marked as read.
-7. The providers are simulated. “Fails once, then recovers” uses a `transient-fail` recipient; “Fails every attempt” uses a `permanent-fail` recipient and ends failed after 3 attempts.
+7. The providers are simulated. **Fails once** uses a `transient-fail` recipient; **Fails every time** uses a `permanent-fail` recipient and ends failed after 3 attempts.
 
 To run the API locally outside Compose:
 

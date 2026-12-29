@@ -55,7 +55,6 @@ const state = {
     sms: '+1 555 555 0101',
     whatsapp: '+1 555 555 0101',
   },
-  observedAttempts: new Map(),
   deliverySnapshots: new Map(),
   pollTimer: null,
   pollBusy: false,
@@ -505,19 +504,6 @@ function stopPolling() {
   state.pollBusy = false;
 }
 
-function recordObservedRetries(notification) {
-  for (const delivery of notification.deliveries ?? []) {
-    if (delivery.retryCount > 0) {
-      const key = `${notification.id}:${delivery.channel}`;
-      const previous = state.observedAttempts.get(key);
-      state.observedAttempts.set(key, {
-        retryCount: delivery.retryCount,
-        errorMessage: delivery.errorMessage || previous?.errorMessage || '',
-      });
-    }
-  }
-}
-
 async function refreshSelectedNotification(id) {
   if (state.selectedId !== id) return;
   try {
@@ -532,7 +518,6 @@ async function refreshSelectedNotification(id) {
     }
     const notification = await responseJson(response);
     if (!notification || state.selectedId !== id) return;
-    recordObservedRetries(notification);
     state.selectedNotification = notification;
     upsertNotification(notification);
     renderDelivery(notification);
@@ -619,9 +604,7 @@ function renderDelivery(notification) {
   renderDispatchMap({
     title: notification.title,
     body: notification.body,
-    recipientUserId: notification.recipientUserId,
     deliveries,
-    notificationId: notification.id,
     placeholder: false,
     changedChannels,
   });
@@ -642,9 +625,7 @@ function renderEmptyDelivery() {
   renderDispatchMap({
     title: elements.inputTitle.value.trim() || 'Your message',
     body: elements.inputBody.value.trim(),
-    recipientUserId: state.userId,
     deliveries: CHANNELS.map((channel) => ({ channel, status: null, retryCount: 0, recipient: '' })),
-    notificationId: '',
     placeholder: true,
     changedChannels: new Set(),
   });
@@ -659,7 +640,7 @@ function aggregateLabel(status) {
   return labels[status] || 'In progress';
 }
 
-function renderDispatchMap({ title, body, recipientUserId, deliveries, notificationId, placeholder, changedChannels }) {
+function renderDispatchMap({ title, body, deliveries, placeholder, changedChannels }) {
   const source = element('div', `delivery-origin${placeholder ? ' is-preview' : ''}`);
   const sourceMarker = element('span', 'origin-marker', placeholder ? 'Source' : 'Message');
   const sourceCopy = element('div', 'origin-copy');
@@ -667,26 +648,23 @@ function renderDispatchMap({ title, body, recipientUserId, deliveries, notificat
     element('strong', 'origin-title', title || 'Notification'),
     element('p', 'origin-body', body || 'A message will branch into its selected delivery channels.'),
   );
-  if (!placeholder && recipientUserId) {
-    sourceCopy.append(element('p', 'origin-recipient', `Session ${recipientUserId}`));
-  }
   source.append(sourceMarker, sourceCopy);
   elements.deliveryContent.replaceChildren(source);
 
   const laneList = element('ol', 'delivery-lanes');
   laneList.setAttribute('aria-label', 'Delivery routes');
   for (const delivery of sortDeliveries(deliveries)) {
-    laneList.append(renderDeliveryLane(delivery, notificationId, placeholder, changedChannels));
+    laneList.append(renderDeliveryLane(delivery, placeholder, changedChannels));
   }
   elements.deliveryContent.append(laneList);
 
-  if (!placeholder && notificationId) {
-    const errors = groupedProviderErrors(deliveries, notificationId);
+  if (!placeholder) {
+    const errors = groupedProviderErrors(deliveries);
     if (errors.length > 0) elements.deliveryContent.append(renderProviderErrors(errors));
   }
 }
 
-function renderDeliveryLane(delivery, notificationId, placeholder, changedChannels) {
+function renderDeliveryLane(delivery, placeholder, changedChannels) {
   const channel = delivery.channel;
   const isPush = channel === 'push';
   const changed = changedChannels?.has(channel);
@@ -711,7 +689,7 @@ function renderDeliveryLane(delivery, notificationId, placeholder, changedChanne
     track.append(renderAttemptTrack(delivery, placeholder));
   }
 
-  const outcome = renderLaneOutcome(delivery, notificationId, placeholder);
+  const outcome = renderLaneOutcome(delivery, placeholder);
   lane.append(channelCell, track, outcome);
   return lane;
 }
@@ -738,7 +716,7 @@ function renderAttemptTrack(delivery, placeholder) {
       status = 'next';
       label = 'Next';
     } else {
-      label = delivery.status === 'failed' ? 'Not reached' : 'Later';
+      label = delivery.status === 'sent' ? 'Not needed' : 'Later';
     }
 
     const step = element('li', `attempt-node is-${status}`);
@@ -752,7 +730,7 @@ function renderAttemptTrack(delivery, placeholder) {
   return attempts;
 }
 
-function renderLaneOutcome(delivery, notificationId, placeholder) {
+function renderLaneOutcome(delivery, placeholder) {
   const channel = delivery.channel;
   const outcome = element('div', `lane-outcome${placeholder ? ' is-preview' : ` outcome-${delivery.status}`}`);
   const recipient = placeholder ? '' : (delivery.recipient || '');
@@ -769,7 +747,7 @@ function renderLaneOutcome(delivery, notificationId, placeholder) {
       const attempt = Math.max(1, (Number(delivery.retryCount) || 0) + 1);
       outcome.append(
         element('strong', 'outcome-label', `Delivered · try ${attempt}`),
-        attempt > 1 ? element('span', 'outcome-detail', `Try 1 failed; try ${attempt} delivered`) : element('span', 'outcome-detail', 'Provider accepted the message'),
+        attempt > 1 ? element('span', 'outcome-detail', `After ${attempt - 1} failed ${attempt === 2 ? 'try' : 'tries'}`) : element('span', 'outcome-detail', 'Provider accepted the message'),
       );
     }
   } else if (delivery.status === 'failed') {
@@ -795,17 +773,16 @@ function renderLaneOutcome(delivery, notificationId, placeholder) {
     );
   }
 
-  if (recipient) outcome.append(element('span', 'lane-recipient', `To ${recipient}`));
+  if (recipient) outcome.append(element('span', 'lane-recipient', channel === 'push' ? 'To this session' : `To ${recipient}`));
   return outcome;
 }
 
-function groupedProviderErrors(deliveries, notificationId) {
+function groupedProviderErrors(deliveries) {
   const groups = new Map();
   for (const delivery of sortDeliveries(deliveries)) {
-    if (delivery.channel === 'push') continue;
-    const observed = state.observedAttempts.get(`${notificationId}:${delivery.channel}`);
-    const message = delivery.errorMessage || (delivery.status === 'sent' ? observed?.errorMessage : '');
-    if (!message) continue;
+    // The API clears the error once a retry succeeds, so only final failures have one to show.
+    if (delivery.status !== 'failed' || !delivery.errorMessage) continue;
+    const message = delivery.errorMessage;
     if (!groups.has(message)) groups.set(message, []);
     groups.get(message).push(LABELS[delivery.channel] || delivery.channel);
   }
@@ -885,7 +862,6 @@ function renderInbox() {
       .join(', ');
     detailsRow.append(outcome, element('span', 'notification-channels', channels || 'No channel details'));
     if (unread) detailsRow.append(element('span', 'notification-unread', 'Unread'));
-    if (isOpen) detailsRow.append(element('span', 'notification-open', 'Shown above'));
     main.append(titleRow, element('p', 'notification-body', notification.body || ''), detailsRow);
     const actions = element('div', 'notification-actions');
     const details = element('button', 'notification-details', isOpen ? 'Viewing' : 'View');

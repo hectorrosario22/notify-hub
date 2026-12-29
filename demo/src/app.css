@@ -246,9 +246,9 @@ h1 {
 .field-error:empty { display: none; }
 
 .channel-field, .scenario-field { min-width: 0; margin: 0; padding: 0; border: 0; }
-.channel-field legend, .scenario-field legend { margin-bottom: 6px; }
+.channel-field legend, .scenario-field legend { margin-bottom: 6px; padding: 0; font-size: 14px; font-weight: 600; }
 .channel-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
-.channel-option {
+.channel-options .channel-option {
   min-width: 0;
   min-height: 42px;
   display: flex;
@@ -263,7 +263,7 @@ h1 {
   font-size: 14px;
   font-weight: 500;
 }
-.channel-option:has(input:checked) { border-color: var(--route); background: var(--route-soft); color: var(--ink); }
+.channel-options .channel-option:has(input:checked) { border-color: var(--route); background: var(--route-soft); color: var(--ink); }
 .channel-option input[type="checkbox"] {
   width: 17px;
   height: 17px;
@@ -351,15 +351,14 @@ h1 {
 }
 .aggregate-status {
   flex: 0 0 auto;
-  padding: 3px 0 3px 10px;
-  border-left: 2px solid var(--rule-strong);
+  padding: 3px 0;
   color: var(--muted);
   font-size: 14px;
   font-weight: 650;
 }
-.aggregate-status[data-status="delivered"] { border-color: var(--sent); color: var(--sent); }
-.aggregate-status[data-status="partial"] { border-color: var(--retry); color: var(--retry); }
-.aggregate-status[data-status="failed"] { border-color: var(--failed); color: var(--failed); }
+.aggregate-status[data-status="delivered"] { color: var(--sent); }
+.aggregate-status[data-status="partial"] { color: var(--retry); }
+.aggregate-status[data-status="failed"] { color: var(--failed); }
 
 .delivery-content { min-width: 0; }
 .delivery-origin {
@@ -390,8 +389,7 @@ h1 {
 }
 .origin-copy { min-width: 0; }
 .origin-title { display: block; font-size: 15px; font-weight: 650; }
-.origin-body, .origin-recipient { margin: 2px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.origin-recipient { color: var(--subtle); }
+.origin-body { margin: 2px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 
 .delivery-lanes {
   --lane-label-width: 88px;
@@ -596,7 +594,7 @@ h1 {
   white-space: nowrap;
 }
 .notification-details-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.notification-outcome, .notification-channels, .notification-unread, .notification-open {
+.notification-outcome, .notification-channels, .notification-unread {
   color: var(--muted);
   font-size: 14px;
 }
@@ -605,7 +603,6 @@ h1 {
 .notification-outcome[data-status="partial"] { color: var(--retry); }
 .notification-outcome[data-status="failed"] { color: var(--failed); }
 .notification-unread { color: var(--route); font-weight: 600; }
-.notification-open { color: var(--route); font-weight: 600; }
 .notification-actions { display: flex; align-items: center; gap: 6px; }
 .notification-details { min-width: 65px; min-height: 40px; padding: 6px 8px; border: 0; background: transparent; color: var(--route); cursor: pointer; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .notification-details[aria-current="true"] { color: var(--ink); text-decoration: none; }
@@ -655,7 +652,7 @@ h1 {
   .message-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .field textarea { min-height: 58px; }
   .channel-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .channel-option { padding: 7px 9px; }
+  .channel-options .channel-option { padding: 7px 9px; }
   .recipient-fields { grid-template-columns: minmax(0, 1fr); }
   .scenario-options { gap: 5px; }
   .scenario-option { min-height: 94px; grid-template-columns: 17px minmax(0, 1fr); gap: 4px 5px; padding: 7px 6px; }
@@ -664,14 +661,14 @@ h1 {
   .delivery-heading { min-height: 38px; }
   .delivery-lanes { --lane-label-width: 74px; --lane-gap: 7px; }
   .delivery-origin { grid-template-columns: 57px minmax(0, 1fr); gap: 7px; padding: 7px 8px; }
-  .delivery-origin::after { left: calc(74px + 3.5px); }
+  /* Outcomes wrap below the track here, so a continuous rail would cross their text. */
+  .delivery-lanes::before, .delivery-lane::before, .delivery-origin::after { display: none; }
   .delivery-lane {
     grid-template-columns: 74px minmax(0, 1fr);
     align-items: start;
     gap: 4px 7px;
     padding: 8px 1px;
   }
-  .delivery-lane::before { top: 21px; }
   .lane-channel { grid-column: 1; grid-row: 1; }
   .lane-name { font-size: 14px; }
   .lane-kind { font-size: 14px; }

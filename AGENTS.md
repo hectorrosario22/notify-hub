@@ -70,7 +70,7 @@ src/
   NotifyHub.Worker.WhatsApp/← Rebus handler → IWhatsAppSender → FakeWhatsAppSender
 tests/
   NotifyHub.Tests.Unit/     ← Pure domain, endpoint handler, worker handler tests (105 tests)
-  NotifyHub.Tests.Integration/ ← Real PostgreSQL + RabbitMQ via compose, API + workers (12 tests)
+  NotifyHub.Tests.Integration/ ← Real PostgreSQL + RabbitMQ via compose, API + workers (14 tests)
 demo/
   Vite demo (vanilla JavaScript, CSS, and SignalR client) for composing notifications, following delivery progress, and managing the push inbox
 ```
