@@ -16,7 +16,7 @@ Thanks for taking the time to look at this project. This document covers how to 
 
 ## Getting Started
 
-**Prerequisites:** Docker, .NET 10 SDK, Node.js 22
+**Prerequisites:** Docker (or Podman with `podman-compose`), .NET 10 SDK, Node.js 22. No provider credentials are needed; the channel senders are simulated fake providers.
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/notify-hub.git
@@ -53,11 +53,12 @@ dotnet test
 # Unit tests only
 dotnet test tests/NotifyHub.Tests.Unit
 
-# Integration tests only (requires Docker for Testcontainers)
+# Integration tests only (requires PostgreSQL and RabbitMQ from compose)
+docker compose up postgres rabbitmq -d
 dotnet test tests/NotifyHub.Tests.Integration
 ```
 
-Integration tests use [Testcontainers](https://dotnet.testcontainers.org/) — Docker must be running.
+Integration tests connect to the compose-managed PostgreSQL (`localhost:5432`) and RabbitMQ (`localhost:5672`, management API `localhost:15672`); they do not use Testcontainers. Run `docker compose up postgres rabbitmq -d` (or `podman-compose up -d postgres rabbitmq`) before running them. The test fixture hosts the API and all three workers in-process.
 
 ---
 
@@ -77,9 +78,9 @@ cd src/NotifyHub.Infrastructure
 dotnet ef migrations add <MigrationName> --startup-project ../NotifyHub.Api
 ```
 
-**Workers:** Each worker handler implements `IHandleMessages<T>` (Rebus). Update the `NotificationDeliveries` table directly in the handler — do not add new dependencies between workers.
+**Workers:** Each worker handler implements `IHandleMessages<T>` and `IHandleMessages<IFailed<T>>` (Rebus) and delegates to the shared `NotificationDeliveryProcessor` in `NotifyHub.Worker.Common`. Delivery updates go through the repository (`MarkDeliverySentAsync`, `RecordDeliveryAttemptFailureAsync`, `MarkDeliveryFailedAsync`), which refreshes the aggregate status with optimistic concurrency retries — do not add new dependencies between workers.
 
-**Error handling:** Handlers should let Rebus manage retries (configured at 3 attempts). Only catch exceptions you intend to handle; let others propagate to the error queue.
+**Error handling:** Handlers record a failed attempt and let the provider exception propagate so Rebus retries (configured at `maxDeliveryAttempts: 3`, with second-level retries enabled). The `IFailed<T>` handler marks the delivery `failed` and rethrows so Rebus moves the message to the channel's error queue. Already-sent deliveries are skipped on redelivery. The fake senders simulate failures for recipients containing `transient-fail` or `permanent-fail` (see README).
 
 ---
 
@@ -91,13 +92,13 @@ The system is designed so that adding a new channel (e.g., Telegram) requires no
 2. **Define a message type** in `NotifyHub.Contracts/` (e.g., `SendTelegramMessage.cs`)
 3. **Publish the message** in `CreateNotificationEndpoint.cs` alongside the existing channel dispatch logic
 4. **Create a new Worker project** under `src/` following the pattern of `NotifyHub.Worker.Email`:
-   - Add `IHandleMessages<SendTelegramMessage>` handler
-   - Configure Rebus with the new queue name (e.g., `telegram-notifications`)
-   - Update `NotificationDelivery` status after each attempt
-5. **Add the worker to `compose.yml`** using the same pattern as the other workers
+   - Add a sender interface and fake sender implementation
+   - Add a handler implementing `IHandleMessages<SendTelegramMessage>` and `IHandleMessages<IFailed<SendTelegramMessage>>` that delegates to `NotificationDeliveryProcessor`
+   - Configure Rebus with the new queue name (e.g., `telegram-notifications`) and error queue (`telegram-notifications-error`), with `maxDeliveryAttempts: 3` and `secondLevelRetriesEnabled: true`
+5. **Add the worker to `compose.yml`** and `NotifyHub.slnx`, and add the shared project copy steps to its Dockerfile if needed; `NotifyHub.Worker.Common` is already shared
 6. **Add tests** for the handler in `tests/`
 
-The `channel_metadata` JSON column in `NotificationDeliveries` handles any channel-specific fields — no schema migration needed.
+The existing `notification_deliveries` columns cover recipient, status, retry count, last error, and timestamps, so a new channel using those fields needs no schema migration. There is no JSON metadata column for channel-specific fields; add a migration with `dotnet ef` if a channel needs additional columns.
 
 ---
 

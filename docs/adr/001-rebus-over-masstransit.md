@@ -31,6 +31,6 @@ Use **Rebus** as the messaging abstraction layer.
 ## Consequences
 
 - Workers implement `IHandleMessages<T>` and are auto-registered via `AutoRegisterHandlersFromAssemblyOf<T>()`.
-- Retry behavior (max 3 attempts) and error queues are configured at the Rebus transport layer.
+- Retry behavior (max 3 attempts), second-level `IFailed<T>` handling, and channel error queues are configured through Rebus options in each worker.
 - Any developer familiar with MassTransit can understand Rebus quickly — the concepts are analogous, just with different class names.
 - If this project were to scale to sagas or complex routing, MassTransit would be worth revisiting.

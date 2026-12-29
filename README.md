@@ -1,6 +1,8 @@
-# 🔔 Notify Hub
+# Notify Hub
 
-A backend-focused microservice for sending and managing notifications across multiple channels: **Push (real-time)**, **Email**, **SMS**, and **WhatsApp**. Designed to be consumed by other modules/services via a centralized API.
+A backend microservice for sending and managing notifications across four channels: **Push (real-time via SignalR)**, **Email**, **SMS**, and **WhatsApp**. Other services call its HTTP API; it does not manage users and accepts a `recipientUserId` (UUID) as an external reference.
+
+The Email, SMS, and WhatsApp providers in this repository are **fake senders** that log to the worker console and simulate latency. No provider credentials are required. See [Delivery providers](#delivery-providers-simulated) for the interfaces and the deterministic failure simulation.
 
 ## Table of Contents
 
@@ -9,47 +11,45 @@ A backend-focused microservice for sending and managing notifications across mul
 - [Database Schema](#database-schema)
 - [API Reference](#api-reference)
 - [Real-Time (SignalR)](#real-time-signalr)
+- [Delivery Providers (simulated)](#delivery-providers-simulated)
 - [Tech Stack](#tech-stack)
 - [Running the Demo](#running-the-demo)
+- [Tests](#tests)
 - [Architecture Decision Records](./docs/adr/)
 - [Contributing](./CONTRIBUTING.md)
 
 ---
 
-## 📋 Overview
+## Overview
 
-This service exposes a simple API that any module can call to send a notification to a user. Internally, it handles:
+- **Push notifications** are delivered synchronously via SignalR during the `POST /notifications` request.
+- **Email, SMS, and WhatsApp** are queued to RabbitMQ and processed by one Worker Service per channel.
+- Each channel delivery is tracked separately in PostgreSQL (`pending`, `sent`, `failed`), with a retry count and the last error message.
+- Failed provider attempts are recorded and rethrown so Rebus retries the message. After 3 attempts the delivery is marked `failed` and the message is moved to the channel's error queue.
+- The aggregate notification status is recalculated from its deliveries. Concurrent worker updates use an optimistic concurrency token (`version`) and are retried so the final aggregate status is not lost.
 
-- **Push notifications** delivered in real-time via SignalR to the user's browser
-- **Email, SMS, and WhatsApp** queued asynchronously via RabbitMQ and processed by dedicated Worker Services
-- Per-channel delivery tracking with retry support
-
-The service does **not** manage users — it accepts a `recipientUserId` (UUID) as an external reference, consistent with how this would work in a real microservices environment.
-
----
-
-## 🏗️ Architecture
+## Architecture
 
 ```mermaid
 graph TD
-    Client["🌐 Client (Browser)"]
-    API["📡 Notifications API\n(ASP.NET Core)"]
-    SignalRHub["⚡ SignalR Hub"]
-    RabbitMQ["🐇 RabbitMQ"]
-    EmailQueue["Queue: email"]
-    SmsQueue["Queue: sms"]
-    WhatsAppQueue["Queue: whatsapp"]
-    EmailWorker["📧 Email Worker\n(.NET Worker Service)"]
-    SmsWorker["📱 SMS Worker\n(.NET Worker Service)"]
-    WhatsAppWorker["💬 WhatsApp Worker\n(.NET Worker Service)"]
-    SendGrid["SendGrid / SMTP"]
-    SmsProvider["SMS Provider"]
-    MetaAPI["Meta WhatsApp API"]
-    DB[("🗄️ PostgreSQL")]
-    OtherModules["🔌 Other Modules"]
+    Client["Client (Browser)"]
+    API["Notifications API (ASP.NET Core)"]
+    SignalRHub["SignalR Hub"]
+    RabbitMQ["RabbitMQ"]
+    EmailQueue["Queue: email-notifications"]
+    SmsQueue["Queue: sms-notifications"]
+    WhatsAppQueue["Queue: whatsapp-notifications"]
+    EmailWorker["Email Worker"]
+    SmsWorker["SMS Worker"]
+    WhatsAppWorker["WhatsApp Worker"]
+    EmailSender["IEmailSender -> FakeEmailSender"]
+    SmsSender["ISmsSender -> FakeSmsSender"]
+    WhatsAppSender["IWhatsAppSender -> FakeWhatsAppSender"]
+    DB[("PostgreSQL")]
+    OtherModules["Other Modules"]
 
     OtherModules -->|"POST /notifications"| API
-    Client <-->|"WebSocket"| SignalRHub
+    Client <-->|"WebSocket /hubs/notifications"| SignalRHub
     API --> SignalRHub
     API --> RabbitMQ
     API --> DB
@@ -59,25 +59,27 @@ graph TD
     EmailQueue --> EmailWorker
     SmsQueue --> SmsWorker
     WhatsAppQueue --> WhatsAppWorker
-    EmailWorker --> SendGrid
-    SmsWorker --> SmsProvider
-    WhatsAppWorker --> MetaAPI
+    EmailWorker --> EmailSender
+    SmsWorker --> SmsSender
+    WhatsAppWorker --> WhatsAppSender
     EmailWorker --> DB
     SmsWorker --> DB
     WhatsAppWorker --> DB
+    EmailWorker -.->|"after 3 attempts"| EmailError["email-notifications-error"]
+    SmsWorker -.->|"after 3 attempts"| SmsError["sms-notifications-error"]
+    WhatsAppWorker -.->|"after 3 attempts"| WhatsAppError["whatsapp-notifications-error"]
 ```
 
-**Key design decisions:**
+Key design decisions:
 
-- Push notifications are delivered synchronously via SignalR — no queue needed, low latency.
-- Email, SMS, and WhatsApp go through RabbitMQ queues to decouple the API from external provider latency and failures.
-- Each channel has its own Worker Service, allowing independent scaling and failure isolation.
-- The API returns `202 Accepted` immediately — processing is async.
-- All infrastructure (RabbitMQ, PostgreSQL) runs locally via docker compose — no cloud account required to run the demo.
+- Push is delivered synchronously via SignalR; its delivery is persisted as `sent` with the initial insert.
+- Email, SMS, and WhatsApp go through RabbitMQ queues so provider latency and failures do not block the API.
+- Each channel has its own Worker Service, queue, and error queue.
+- `POST /notifications` returns `201 Created` with the persisted notification. Async channels start as `pending`.
+- Rebus manages retries (`maxDeliveryAttempts: 3`) and second-level failure handling (`IFailed<T>`) for each channel worker.
+- All infrastructure runs locally via Docker/Podman Compose.
 
----
-
-## 🗄️ Database Schema
+## Database Schema
 
 ```mermaid
 erDiagram
@@ -89,9 +91,9 @@ erDiagram
         varchar status "pending | partial | delivered | failed"
         boolean is_read
         timestamp read_at
-        jsonb metadata
         timestamp created_at
         timestamp updated_at
+        uuid version "optimistic concurrency token"
     }
 
     NotificationDeliveries {
@@ -99,10 +101,9 @@ erDiagram
         uuid notification_id FK
         varchar channel "push | email | sms | whatsapp"
         varchar status "pending | sent | failed"
-        varchar recipient "email address / phone number / user_id"
+        varchar recipient "email address / phone number / user id"
         int retry_count
         varchar error_message
-        jsonb channel_metadata "channel-specific data: subject, template_id, etc."
         timestamp sent_at
         timestamp created_at
     }
@@ -110,17 +111,15 @@ erDiagram
     Notifications ||--o{ NotificationDeliveries : "has"
 ```
 
-**Notes:**
+Notes:
 
-- `Notifications` holds the canonical record. `status` is the aggregated delivery status — if one channel fails and another succeeds, it becomes `partial`.
-- `NotificationDeliveries` holds one row per channel. Workers update this after each attempt.
-- `is_read` / `read_at` only apply to push notifications — they reflect whether the user has opened the notification in the UI.
-- `channel_metadata` stores channel-specific fields (e.g. email subject, WhatsApp template ID) as JSON to avoid sparse columns across channel types.
-- Adding a new channel (e.g. Telegram) requires no schema changes — just a new worker and a new queue.
+- `notifications.status` is the aggregate across all deliveries: `pending` while any delivery is pending, `delivered` when all are sent, `failed` when all failed, and `partial` for a mix of sent and failed.
+- `notification_deliveries.retry_count` is incremented for each failed attempt. `error_message` stores the last error and is cleared when a later attempt succeeds. `sent_at` is set only on success.
+- `is_read` / `read_at` only apply to notifications with a push delivery.
+- There is no JSON metadata column. The tables contain the columns shown above.
+- Adding a new channel with the existing fields (recipient, status, retry count, error message, timestamps) needs no schema change; storing additional channel-specific fields would need one.
 
----
-
-## 📡 API Reference
+## API Reference
 
 ### `POST /notifications`
 
@@ -133,7 +132,8 @@ Used by other modules to trigger a notification. The `channels` field maps each 
 | `sms` | phone number (E.164) |
 | `whatsapp` | phone number (E.164) |
 
-**Request:**
+Request:
+
 ```json
 {
   "recipientUserId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -146,7 +146,8 @@ Used by other modules to trigger a notification. The `channels` field maps each 
 }
 ```
 
-**Response `201 Created`:**
+Response `201 Created`:
+
 ```json
 {
   "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -160,7 +161,7 @@ Used by other modules to trigger a notification. The `channels` field maps each 
   "updatedAt": "2025-01-15T10:30:00Z",
   "deliveries": [
     {
-      "id": "a1b2c3d4-...",
+      "id": "a1b2c3d4-0000-0000-0000-000000000000",
       "channel": "push",
       "status": "sent",
       "recipient": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -170,7 +171,7 @@ Used by other modules to trigger a notification. The `channels` field maps each 
       "createdAt": "2025-01-15T10:30:00Z"
     },
     {
-      "id": "e5f6g7h8-...",
+      "id": "e5f6g7h8-0000-0000-0000-000000000000",
       "channel": "email",
       "status": "pending",
       "recipient": "user@example.com",
@@ -183,25 +184,20 @@ Used by other modules to trigger a notification. The `channels` field maps each 
 }
 ```
 
-> Push delivery is processed synchronously and will already show `sent` in the response. Async channels (email, sms, whatsapp) will show `pending` until their worker processes them.
-
----
+Push delivery is processed synchronously and is already `sent` in the response. Async channels (email, sms, whatsapp) show `pending` until their worker processes them.
 
 ### `GET /notifications/{id}`
 
-Returns the full details of a notification including all delivery attempts.
+Returns the full details of a notification including all deliveries.
 
-**Response `200 OK`:** same shape as the `POST` response above.
-
-**Response `404 Not Found`** if the notification does not exist.
-
----
+- `200 OK`: same shape as the `POST` response.
+- `404 Not Found`: the notification does not exist.
 
 ### `GET /notifications`
 
-Returns a paginated list of notifications for a user. Consumed by the frontend bell component.
+Returns a paginated list of notifications for a user.
 
-**Query params:**
+Query params:
 
 | Param | Type | Required | Default |
 |---|---|---|---|
@@ -210,7 +206,8 @@ Returns a paginated list of notifications for a user. Consumed by the frontend b
 | `pageSize` | `int` | yes | — |
 | `unreadOnly` | `bool` | yes | — |
 
-**Response `200 OK`:**
+Response `200 OK`:
+
 ```json
 {
   "items": [
@@ -233,86 +230,120 @@ Returns a paginated list of notifications for a user. Consumed by the frontend b
 }
 ```
 
----
-
 ### `GET /notifications/unread-count`
 
-Returns the unread push notification count for a user. Used by the bell icon badge.
+Returns the unread push notification count for a user.
 
-**Query params:** `userId` (guid, required)
+Query params: `userId` (guid, required)
 
-**Response `200 OK`:**
-```json
-{
-  "count": 5
-}
-```
-
----
+Response `200 OK`: `{ "count": 5 }`
 
 ### `PATCH /notifications/{id}/read`
 
 Marks a single notification as read and emits an `UnreadCountUpdated` SignalR event.
 
-**Response `204 No Content`**
-
-**Response `404 Not Found`** if the notification does not exist.
-
----
+- `204 No Content`
+- `404 Not Found` if the notification does not exist
+- `422 Unprocessable Entity` if the notification has no push delivery
 
 ### `PATCH /notifications/read-all`
 
 Marks all unread notifications as read for a user and emits an `UnreadCountUpdated` SignalR event with `count: 0`.
 
-**Query params:** `userId` (guid, required)
+Query params: `userId` (guid, required)
 
-**Response `204 No Content`**
+Response `204 No Content`.
 
----
+## Real-Time (SignalR)
 
-## ⚡ Real-Time (SignalR)
-
-The frontend connects to `NotificationsHub` on load. The server emits two events:
+Hub: `NotificationsHub` at `/hubs/notifications`. Clients join a group keyed by `userId` via `JoinUserGroup`; events are targeted at that group.
 
 | Event | Triggered when | Payload |
 |---|---|---|
-| `NewNotification` | A push notification is created for the user | `{ id, title, body, metadata }` |
-| `UnreadCountUpdated` | A notification is created or marked as read | `{ count: 5 }` |
+| `NewNotification` | A push notification is created for the user | The full `NotificationResponse` object returned by `POST /notifications` |
+| `UnreadCountUpdated` | A push notification is created or marked as read | `{ "count": 5 }` |
 
-Clients join a group by `userId` on connection, so events are targeted — a user only receives their own notifications.
+## Delivery Providers (simulated)
 
----
+Each worker defines an interface for its channel and injects a fake sender:
 
-## 🛠️ Tech Stack
+| Channel | Interface | Current implementation | Where to plug in a real provider |
+|---|---|---|---|
+| Email | `src/NotifyHub.Worker.Email/Services/IEmailSender.cs` | `FakeEmailSender` | Register another `IEmailSender` in `WorkerHost.cs` |
+| SMS | `src/NotifyHub.Worker.Sms/Services/ISmsSender.cs` | `FakeSmsSender` | Register another `ISmsSender` in `WorkerHost.cs` |
+| WhatsApp | `src/NotifyHub.Worker.WhatsApp/Services/IWhatsAppSender.cs` | `FakeWhatsAppSender` | Register another `IWhatsAppSender` in `WorkerHost.cs` |
+
+The fake senders log `[FAKE]` messages and wait 100–500 ms to simulate provider latency. They also implement deterministic failure simulation for manual and automated testing:
+
+- A recipient containing `transient-fail` (case-insensitive) fails its first provider attempt and succeeds on the next retry. The counter resets after a successful send for that recipient.
+- A recipient containing `permanent-fail` (case-insensitive) fails every attempt. After 3 attempts the delivery is marked `failed` and the message is in the channel's error queue (`email-notifications-error`, `sms-notifications-error`, or `whatsapp-notifications-error`).
+
+Examples: `transient-fail-1@example.test`, `permanent-fail-1@example.test`, `+1555-transient-fail`. This behavior exists only in the fake senders; real provider implementations replace it.
+
+Retry and failure flow:
+
+1. The worker calls the sender. On an exception it records a failed attempt (`retry_count` + last error) in PostgreSQL and rethrows.
+2. Rebus retries the message up to 3 total delivery attempts.
+3. A later successful attempt marks the delivery `sent`, sets `sent_at`, and clears `error_message`.
+4. If the third attempt fails, Rebus calls the `IFailed<T>` handler. The handler marks the delivery `failed`, refreshes the aggregate status, and rethrows so Rebus moves the message to the channel's error queue.
+5. If a delivery that is already `sent` is delivered again, the worker skips the provider call.
+
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| 🌐 API | ASP.NET Core |
-| ⚡ Real-time | SignalR |
-| 📨 Async messaging | Rebus + RabbitMQ |
-| ⚙️ Workers | .NET Worker Services |
-| 🗃️ ORM | Entity Framework Core |
-| 📧 Email | SendGrid / SMTP |
-| 📱 SMS | SMS Provider (pluggable) |
-| 💬 WhatsApp | Meta Cloud API |
-| 🗄️ Database | PostgreSQL |
-| 🐳 Infrastructure | Docker Compose |
+| API | ASP.NET Core (.NET 10) |
+| Real-time | SignalR |
+| Async messaging | Rebus 8 + RabbitMQ |
+| Workers | .NET Worker Services |
+| ORM | Entity Framework Core 10 (Npgsql) |
+| Validation | FluentValidation 12 |
+| Email / SMS / WhatsApp | Simulated fake senders behind `IEmailSender` / `ISmsSender` / `IWhatsAppSender` |
+| Database | PostgreSQL 17 |
+| Infrastructure | Docker Compose (or Podman Compose) |
+| Tests | xUnit, NSubstitute; integration tests use PostgreSQL + RabbitMQ from compose |
+| Demo UI | Vite app in `demo/` |
 
----
+## Running the Demo
 
-## 🚀 Running the Demo
+No provider credentials are needed. `.env.example` only lists the local PostgreSQL/RabbitMQ values already used by `compose.yml`; you can copy it to `.env` if you want to override them for your own compose setup.
 
-The demo UI allows you to simulate another module sending notifications to a user and see them arrive in real-time.
+Using Docker Compose:
 
-1. Clone the repository.
-2. Copy `.env.example` to `.env` and fill in your provider credentials (SendGrid API key, SMS provider key, Meta WhatsApp token).
-3. Start all infrastructure and services with docker compose:
+1. Start PostgreSQL, RabbitMQ, the API, the three workers, and the demo UI:
    ```bash
-   docker compose up
+   docker compose up --build
    ```
-   This spins up PostgreSQL, RabbitMQ, the API, and all three Workers.
-4. Open the demo UI in your browser.
-5. Generate a UUID (there's a button for that) — this is your `recipientUserId`.
-6. Fill in the notification form and select one or more channels.
-7. Watch the bell icon update in real-time as push notifications arrive.
-8. Switch to the **Deliveries** tab to inspect the per-channel status of each notification.
+   With Podman use `podman-compose up --build`.
+2. Open the demo UI at `http://localhost:5173` (API at `http://localhost:5000`, RabbitMQ management at `http://localhost:15672` with `notifyhub` / `notifyhub`).
+3. Click the regenerate button to generate a `recipientUserId`.
+4. Fill in the notification form and select one or more channels.
+5. Watch the bell icon update in real time for push notifications.
+6. Open the Deliveries tab to inspect per-channel status, retry count, and errors.
+7. To see retries, send an email to a `transient-fail-...` recipient; to see a permanent failure, use a `permanent-fail-...` recipient and check the delivery status/error queue.
+
+To run the API locally outside Compose:
+
+```bash
+docker compose up postgres rabbitmq -d
+cd src/NotifyHub.Api
+dotnet run
+```
+
+The demo UI source is in `demo/` (Vite + vanilla JavaScript). Build it with `cd demo && npm ci && npm run build`.
+
+## Tests
+
+```bash
+# Unit tests (no infrastructure required)
+dotnet test tests/NotifyHub.Tests.Unit
+
+# Integration tests (requires PostgreSQL and RabbitMQ from compose on localhost)
+docker compose up postgres rabbitmq -d
+dotnet test tests/NotifyHub.Tests.Integration
+
+# Demo build
+cd demo && npm ci && npm run build
+```
+
+Integration tests start the API and all three workers in-process and talk to real PostgreSQL and RabbitMQ. They cover transient retry -> sent, permanent failure -> 3 attempts -> failed + error queue message, and concurrent channel completion -> correct aggregate status.

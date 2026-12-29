@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Complete  
-**Last updated:** April 2026
+**Last updated:** December 2026
 
 ---
 
@@ -49,7 +49,7 @@ Since this is a microservice consumed by other services, there are two distinct 
 | F-02 | Push notifications must be delivered in real-time via SignalR to the connected browser client |
 | F-03 | Email, SMS, and WhatsApp notifications must be queued asynchronously via RabbitMQ |
 | F-04 | Each channel must have a dedicated Worker Service that consumes its queue and calls the appropriate provider |
-| F-05 | The API must return `202 Accepted` immediately — delivery is not guaranteed at request time |
+| F-05 | The API must return `201 Created` with the persisted notification; async channel delivery is not guaranteed at request time |
 | F-06 | Each delivery attempt must be recorded independently per channel |
 
 ### 4.2 Delivery tracking
@@ -93,7 +93,7 @@ Since this is a microservice consumed by other services, there are two distinct 
 | ID | Requirement |
 |---|---|
 | NF-01 | All infrastructure must be runnable locally via a single `docker compose up` command |
-| NF-02 | No cloud account or paid service should be required to run the core system (provider credentials are optional for demo purposes) |
+| NF-02 | No cloud account, paid service, or provider credentials are required to run the core system; channel providers are simulated fake senders |
 | NF-03 | Provider integrations (email, SMS, WhatsApp) must be pluggable — swapping a provider should require no architectural changes |
 | NF-04 | Adding a new notification channel must require no database schema changes |
 | NF-05 | The codebase must follow standard .NET conventions and be consistent enough for a new developer to navigate without guidance |
@@ -106,11 +106,11 @@ The system is composed of five deployable units:
 
 **Notifications.API** — ASP.NET Core REST API. Receives notification requests, persists them to PostgreSQL, dispatches push notifications via SignalR, and publishes async messages to RabbitMQ for other channels.
 
-**Notifications.Worker.Email** — .NET Worker Service. Consumes the `email` queue and sends via SendGrid or SMTP depending on configuration.
+**Notifications.Worker.Email** — .NET Worker Service. Consumes `email-notifications` via Rebus and sends through `IEmailSender` (currently `FakeEmailSender`).
 
-**Notifications.Worker.Sms** — .NET Worker Service. Consumes the `sms` queue and sends via a pluggable SMS provider.
+**Notifications.Worker.Sms** — .NET Worker Service. Consumes `sms-notifications` via Rebus and sends through `ISmsSender` (currently `FakeSmsSender`).
 
-**Notifications.Worker.WhatsApp** — .NET Worker Service. Consumes the `whatsapp` queue and sends via the Meta Cloud API.
+**Notifications.Worker.WhatsApp** — .NET Worker Service. Consumes `whatsapp-notifications` via Rebus and sends through `IWhatsAppSender` (currently `FakeWhatsAppSender`).
 
 **Demo UI** — Minimal frontend for testing. Allows generating a UUID, sending notifications across channels, and observing real-time delivery and delivery status.
 
@@ -124,7 +124,7 @@ Two tables:
 
 **`Notifications`** — one record per notification request. Holds the recipient, content, aggregated status, and read state.
 
-**`NotificationDeliveries`** — one record per channel per notification. Holds per-channel status, recipient address, retry count, error details, and channel-specific metadata as JSON.
+**`NotificationDeliveries`** — one record per channel per notification. Holds per-channel status, recipient address, retry count, last error message, and sent timestamp. There is no JSON metadata column.
 
 See [README — Database Schema](./README.md#database-schema) for the full ER diagram.
 
@@ -147,12 +147,14 @@ See [README — API Reference](./README.md#api-reference) for full request/respo
 
 ## 9. Provider Integrations
 
-| Channel | Provider | Notes |
+| Channel | Provider in this repository | Notes |
 |---|---|---|
-| Email | SendGrid / SMTP | Configurable via environment variables |
-| SMS | Pluggable | Provider-agnostic interface; concrete implementation injected via DI |
-| WhatsApp | Meta Cloud API | Requires a Meta Business account and approved template |
+| Email | `FakeEmailSender` behind `IEmailSender` | Logs and simulates latency; swap the DI registration in `WorkerHost.cs` for a real provider |
+| SMS | `FakeSmsSender` behind `ISmsSender` | Logs and simulates latency; swap the DI registration in `WorkerHost.cs` for a real provider |
+| WhatsApp | `FakeWhatsAppSender` behind `IWhatsAppSender` | Logs and simulates latency; swap the DI registration in `WorkerHost.cs` for a real provider |
 | Push | SignalR (built-in) | No external provider |
+
+The fake senders support deterministic failure simulation for recipients containing `transient-fail` (first attempt fails) or `permanent-fail` (every attempt fails).
 
 ---
 
@@ -175,7 +177,7 @@ The following are explicitly out of scope for v1 and may be considered for futur
 |---|---|
 | M1 — Foundation | Solution structure, Docker Compose, DB migrations, EF Core setup |
 | M2 — Core API | `POST /notifications`, SignalR hub, push delivery end-to-end |
-| M3 — Async workers | RabbitMQ setup, MassTransit, Email/SMS/WhatsApp workers |
+| M3 — Async workers | RabbitMQ setup, Rebus, Email/SMS/WhatsApp workers |
 | M4 — Read state & listing | Remaining endpoints, unread count, pagination |
 | M5 — Demo UI | Minimal frontend: UUID generator, notification form, bell icon, deliveries tab |
 | M6 — Polish | README finalization, `.env.example`, CONTRIBUTING.md, AGENTS.md |
