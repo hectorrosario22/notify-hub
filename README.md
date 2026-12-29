@@ -6,6 +6,7 @@ The Email, SMS, and WhatsApp providers in this repository are **fake senders** t
 
 ## Table of Contents
 
+- [Screenshots](#screenshots)
 - [Try It Locally](#try-it-locally)
 - [Overview](#overview)
 - [Architecture](#architecture)
@@ -20,6 +21,20 @@ The Email, SMS, and WhatsApp providers in this repository are **fake senders** t
 - [Contributing](./CONTRIBUTING.md)
 
 ---
+
+## Screenshots
+
+The demo UI shows every delivery attempt as it happens. These captures come from the app running locally with Compose.
+
+![Demo UI: a compose form with four channels next to the delivery progress, where every channel succeeded on the first attempt](docs/images/overview.png)
+
+**Fails once:** Email, SMS and WhatsApp each fail the first attempt and are delivered on the second.
+
+![Delivery progress: Email, SMS and WhatsApp show a failed first attempt and a delivered second attempt](docs/images/automatic-retry.png)
+
+**Fails every time:** after three attempts the message moves to the channel's error queue. Push is still sent, so the notification ends as Partial.
+
+![Delivery progress: Email, SMS and WhatsApp show three failed attempts and the name of their error queue; Push is sent](docs/images/error-queue.png)
 
 ## Try It Locally
 
