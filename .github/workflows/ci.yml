@@ -42,7 +42,7 @@ jobs:
           - 5672:5672
           - 15672:15672
         options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-cmd "nc -z 127.0.0.1 5672"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10

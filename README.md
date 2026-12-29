@@ -6,6 +6,7 @@ The Email, SMS, and WhatsApp providers in this repository are **fake senders** t
 
 ## Table of Contents
 
+- [Try It Locally](#try-it-locally)
 - [Overview](#overview)
 - [Architecture](#architecture)
 - [Database Schema](#database-schema)
@@ -13,12 +14,66 @@ The Email, SMS, and WhatsApp providers in this repository are **fake senders** t
 - [Real-Time (SignalR)](#real-time-signalr)
 - [Delivery Providers (simulated)](#delivery-providers-simulated)
 - [Tech Stack](#tech-stack)
-- [Running the Demo](#running-the-demo)
+- [Development](#development)
 - [Tests](#tests)
 - [Architecture Decision Records](./docs/adr/)
 - [Contributing](./CONTRIBUTING.md)
 
 ---
+
+## Try It Locally
+
+You need Git and either Docker with Compose or Podman with `podman-compose`. Nothing else: no .NET, Node.js, provider accounts or `.env` file. Ports 5000, 5173, 5432, 5672 and 15672 must be free.
+
+1. Clone the repository:
+
+   ```bash
+   git clone https://github.com/hectorrosario22/notify-hub.git
+   cd notify-hub
+   ```
+
+2. Start PostgreSQL, RabbitMQ, the API, the three workers and the demo. The first build takes a few minutes.
+
+   ```bash
+   docker compose up --build -d
+   # or, with Podman
+   podman-compose up --build -d
+   ```
+
+3. Open the demo at <http://localhost:5173> and press **Send notification**. The form already has sample values.
+
+4. Change **Simulated provider response** and send again:
+
+   | Option | What happens to Email, SMS and WhatsApp |
+   |---|---|
+   | Delivers | Sent on the first attempt |
+   | Fails once | First attempt fails, second one is sent |
+   | Fails every time | Three failed attempts, then the message goes to the channel's error queue |
+
+   Push has no queue: it reaches the inbox directly through SignalR.
+
+5. To see the messages in the error queues, open RabbitMQ at <http://localhost:15672> (user and password `notifyhub`) and look for the queues that end in `-error`.
+
+6. Stop everything and delete the local data:
+
+   ```bash
+   docker compose down -v
+   # or
+   podman-compose down -v
+   ```
+
+You can also call the API directly at `http://localhost:5000`:
+
+```bash
+curl -X POST http://localhost:5000/notifications \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "recipientUserId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "title": "Hello",
+    "body": "Sent with curl",
+    "channels": { "email": "transient-fail-1@example.test" }
+  }'
+```
 
 ## Overview
 
@@ -304,23 +359,7 @@ Retry and failure flow:
 | Tests | xUnit, NSubstitute; integration tests use PostgreSQL + RabbitMQ from compose |
 | Demo UI | Vite app in `demo/` |
 
-## Running the Demo
-
-No provider credentials or `.env` file are needed: `compose.yml` contains the local PostgreSQL and RabbitMQ values.
-
-Using Docker Compose:
-
-1. Start PostgreSQL, RabbitMQ, the API, the three workers, and the demo UI:
-   ```bash
-   docker compose up --build
-   ```
-   With Podman use `podman-compose up --build`.
-2. Open the demo UI at `http://localhost:5173` (API at `http://localhost:5000`, RabbitMQ management at `http://localhost:15672` with `notifyhub` / `notifyhub`).
-3. The demo creates a `recipientUserId` for the current recipient session. Use **New session** to generate another one.
-4. The form has a sample notification and all four channels selected. Choose a simulated provider response, then send it; each send uses a unique recipient.
-5. Follow each channel's delivery state in the progress ledger. Worker delivery updates are polled from the API; push and unread-count changes also arrive through SignalR.
-6. The inbox lists notifications sent through any channel. Only notifications with a push delivery can be unread or marked as read.
-7. The providers are simulated. **Fails once** uses a `transient-fail` recipient; **Fails every time** uses a `permanent-fail` recipient and ends failed after 3 attempts.
+## Development
 
 To run the API locally outside Compose:
 
