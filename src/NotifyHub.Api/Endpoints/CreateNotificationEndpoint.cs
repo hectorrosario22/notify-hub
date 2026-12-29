@@ -18,7 +18,7 @@ public sealed class CreateNotificationEndpoint : IEndpoint
     {
         app.MapPost("/notifications", HandleAsync)
             .WithName("CreateNotification")
-            .Produces<NotificationResponse>(StatusCodes.Status202Accepted)
+            .Produces<NotificationResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem();
     }
 
@@ -49,6 +49,14 @@ public sealed class CreateNotificationEndpoint : IEndpoint
             request.Body,
             channelRecipients);
 
+        var pushDelivery = notification.Deliveries.FirstOrDefault(d => d.Channel == Channel.Push);
+        if (pushDelivery is not null)
+        {
+            // Push is dispatched synchronously, so persist its final status with the initial
+            // insert instead of racing the workers with a second aggregate update.
+            pushDelivery.MarkAsSent();
+        }
+
         await repository.AddAsync(notification, ct);
 
         foreach (var delivery in notification.Deliveries)
@@ -70,12 +78,8 @@ public sealed class CreateNotificationEndpoint : IEndpoint
             }
         }
 
-        var pushDelivery = notification.Deliveries.FirstOrDefault(d => d.Channel == Channel.Push);
         if (pushDelivery is not null)
         {
-            pushDelivery.MarkAsSent();
-            await repository.UpdateAsync(notification, ct);
-
             var group = hubContext.Clients.Group(request.RecipientUserId.ToString());
             var response = NotificationMapper.ToResponse(notification);
 
