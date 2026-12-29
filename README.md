@@ -385,4 +385,4 @@ dotnet test tests/NotifyHub.Tests.Integration
 cd demo && npm ci && npm run build
 ```
 
-Integration tests start the API and all three workers in-process and talk to real PostgreSQL and RabbitMQ. They cover transient retry -> sent, permanent failure -> 3 attempts -> failed + error queue message, and concurrent channel completion -> correct aggregate status.
+Integration tests start the API and all three workers in-process and talk to real PostgreSQL and RabbitMQ. Stop the compose workers first if the full stack is running: they read from the same queues. They cover transient retry -> sent, permanent failure -> 3 attempts -> failed + error queue message, and concurrent channel completion -> correct aggregate status.
