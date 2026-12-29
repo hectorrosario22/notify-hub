@@ -20,14 +20,15 @@ const elements = {
   inputTitle: $('inputTitle'),
   inputBody: $('inputBody'),
   recipientFields: $('recipientFields'),
-  scenarioSelect: $('scenarioSelect'),
+  recipientEditor: document.querySelector('.recipient-editor'),
   scenarioNote: $('scenarioNote'),
   formError: $('formError'),
   sendBtn: $('sendBtn'),
   deliverySummary: $('deliverySummary'),
   aggregateStatus: $('aggregateStatus'),
   deliveryContent: $('deliveryContent'),
-  deliveryEmpty: $('deliveryEmpty'),
+  deliveryHeading: $('deliveryHeading'),
+  deliverySection: document.querySelector('.delivery'),
   inboxState: $('inboxState'),
   notificationList: $('notificationList'),
   toggleUnreadBtn: $('toggleUnreadBtn'),
@@ -368,7 +369,7 @@ function clearValidation() {
 }
 
 function selectedChannels() {
-  return [...document.querySelectorAll('input[name="channel"]:checked')].map((input) => input.value);
+  return CHANNELS.filter((channel) => document.querySelector(`input[name="channel"][value="${channel}"]`)?.checked);
 }
 
 function validateForm(channels) {
@@ -396,6 +397,7 @@ function validateForm(channels) {
       const error = elements.recipientFields.querySelector(`[data-error="${channel}"]`);
       error.textContent = `Enter a ${ADDRESS_LABELS[channel].toLowerCase()} recipient.`;
       input?.setAttribute('aria-invalid', 'true');
+      elements.recipientEditor.open = true;
       firstInvalid ??= input;
     }
   }
@@ -415,20 +417,22 @@ function recipientForSend(channel, base, scenario, token) {
     return `${local}-${token}@${domain}`;
   }
 
-  if (scenario === 'transient') return `+1555-transient-fail-${token}`;
-  if (scenario === 'permanent') return `+1555-permanent-fail-${token}`;
-  const digits = base.replace(/[^\d+]/g, '') || '+15555550101';
-  return `${digits}-${token}`;
+  const typed = base.trim() || '+15555550101';
+  const normalized = typed.replace(/\s+/g, '');
+  if (scenario === 'transient') return `${normalized}-transient-fail-${token}`;
+  if (scenario === 'permanent') return `${normalized}-permanent-fail-${token}`;
+  return `${normalized}-${token}`;
 }
 
 async function sendNotification(event) {
   event.preventDefault();
+  if (state.sending) return;
   const channels = selectedChannels();
   if (!validateForm(channels)) return;
 
   const title = elements.inputTitle.value.trim();
   const body = elements.inputBody.value.trim();
-  const scenario = elements.scenarioSelect.value;
+  const scenario = document.querySelector('input[name="scenario"]:checked')?.value || 'deliver';
   const token = randomToken();
   const requestChannels = {};
 
@@ -437,9 +441,7 @@ async function sendNotification(event) {
       requestChannels.push = state.userId;
       continue;
     }
-    const input = elements.recipientFields.querySelector(`[data-recipient="${channel}"]`);
     const recipient = recipientForSend(channel, state.recipientBases[channel], scenario, token);
-    input.value = recipient;
     requestChannels[channel] = recipient;
   }
 
@@ -477,6 +479,7 @@ async function sendNotification(event) {
     addActivity(`Notification ${shortId(notification.id)} accepted (${channels.join(', ')}).`);
     void syncUnreadCount();
     void refreshSelectedNotification(notification.id);
+    focusProgressAfterSend();
   } catch (error) {
     elements.formError.textContent = `Could not send this notification. ${error.message}`;
   } finally {
@@ -484,6 +487,14 @@ async function sendNotification(event) {
     elements.sendBtn.disabled = false;
     elements.sendBtn.textContent = 'Send notification';
   }
+}
+
+function focusProgressAfterSend() {
+  if (window.matchMedia('(max-width: 700px)').matches) {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    elements.deliverySection.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+  }
+  elements.deliveryHeading.focus({ preventScroll: true });
 }
 
 function stopPolling() {
@@ -498,9 +509,10 @@ function recordObservedRetries(notification) {
   for (const delivery of notification.deliveries ?? []) {
     if (delivery.retryCount > 0) {
       const key = `${notification.id}:${delivery.channel}`;
+      const previous = state.observedAttempts.get(key);
       state.observedAttempts.set(key, {
         retryCount: delivery.retryCount,
-        errorMessage: delivery.errorMessage ?? '',
+        errorMessage: delivery.errorMessage || previous?.errorMessage || '',
       });
     }
   }
@@ -552,6 +564,13 @@ async function selectNotification(id) {
   const item = state.notifications.find((notification) => notification.id === id);
   if (item) renderDelivery(item);
   await refreshSelectedNotification(id);
+  if (window.matchMedia('(max-width: 700px)').matches) {
+    elements.deliverySection.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'start',
+    });
+    elements.deliveryHeading.focus({ preventScroll: true });
+  }
 }
 
 function element(tag, className, text) {
@@ -561,19 +580,11 @@ function element(tag, className, text) {
   return node;
 }
 
-function statusForDelivery(delivery, notificationId) {
-  const observed = state.observedAttempts.get(`${notificationId}:${delivery.channel}`);
-  if (delivery.status === 'sent') {
-    return observed ? { key: 'sent', label: 'Sent', note: 'Recovered after a failed attempt.' } : { key: 'sent', label: 'Sent', note: '' };
-  }
-  if (delivery.status === 'failed') return { key: 'failed', label: 'Failed', note: '' };
-  if (delivery.retryCount > 0) return { key: 'retry', label: 'Retrying', note: `Failed attempts recorded: ${delivery.retryCount} of 3.` };
-  return { key: 'pending', label: 'Pending', note: 'Failed attempts recorded: 0 of 3.' };
-}
-
 function renderDelivery(notification) {
   const previous = state.deliverySnapshots.get(notification.id);
-  const snapshot = new Map((notification.deliveries ?? []).map((delivery) => [
+  const deliveries = sortDeliveries(notification.deliveries ?? []);
+  const changedChannels = new Set();
+  const snapshot = new Map(deliveries.map((delivery) => [
     delivery.channel,
     {
       status: delivery.status,
@@ -582,11 +593,13 @@ function renderDelivery(notification) {
     },
   ]));
   if (!previous) {
-    elements.deliveryAnnouncement.textContent = `Delivery progress loaded for ${notification.title || 'notification'}. ${(notification.deliveries ?? []).map(describeDelivery).join('. ')}.`;
+    elements.deliveryAnnouncement.textContent = `Delivery started for ${notification.title || 'notification'}. ${deliveries.map(describeDelivery).join('. ')}.`;
   } else {
-    const changed = (notification.deliveries ?? []).filter((delivery) => {
+    const changed = deliveries.filter((delivery) => {
       const old = previous.get(delivery.channel);
-      return !old || old.status !== delivery.status || old.retryCount !== delivery.retryCount || old.errorMessage !== (delivery.errorMessage ?? '');
+      const didChange = !old || old.status !== delivery.status || old.retryCount !== delivery.retryCount || old.errorMessage !== (delivery.errorMessage ?? '');
+      if (didChange) changedChannels.add(delivery.channel);
+      return didChange;
     });
     if (changed.length > 0) {
       elements.deliveryAnnouncement.textContent = changed.map(describeDelivery).join('. ') + '.';
@@ -598,71 +611,20 @@ function renderDelivery(notification) {
   elements.aggregateStatus.hidden = false;
   const aggregate = notification.status || 'pending';
   elements.aggregateStatus.dataset.status = aggregate;
-  elements.aggregateStatus.textContent = aggregate.charAt(0).toUpperCase() + aggregate.slice(1);
-  elements.deliverySummary.textContent = `${(notification.deliveries ?? []).length} channel${notification.deliveries?.length === 1 ? '' : 's'} · ${new Date(notification.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-
-  const message = element('div', 'delivery-message');
-  message.append(
-    element('strong', '', notification.title || 'Notification'),
-    element('p', '', `Recipient session: ${notification.recipientUserId || ''}`),
-    element('p', 'message-body', notification.body || ''),
-  );
-  elements.deliveryContent.append(message);
-
-  const table = element('table', 'delivery-table');
-  table.setAttribute('aria-label', 'Delivery progress by channel');
-  const head = document.createElement('thead');
-  head.setAttribute('role', 'rowgroup');
-  const headerRow = document.createElement('tr');
-  headerRow.setAttribute('role', 'row');
-  for (const label of ['Channel', 'State', 'Recipient']) {
-    const heading = element('th', '', label);
-    heading.setAttribute('role', 'columnheader');
-    headerRow.append(heading);
-  }
-  head.append(headerRow);
-  const body = document.createElement('tbody');
-  body.setAttribute('role', 'rowgroup');
-
-  for (const delivery of notification.deliveries ?? []) {
-    const row = document.createElement('tr');
-    row.setAttribute('role', 'row');
-    const channel = element('td', 'delivery-channel', LABELS[delivery.channel] || delivery.channel || 'Channel');
-    channel.setAttribute('role', 'cell');
-    const stateCell = document.createElement('td');
-    stateCell.setAttribute('role', 'cell');
-    const deliveryState = element('span', 'delivery-state', statusForDelivery(delivery, notification.id).label);
-    const stateInfo = statusForDelivery(delivery, notification.id);
-    deliveryState.dataset.status = stateInfo.key;
-    stateCell.append(deliveryState);
-
-    if (stateInfo.note) stateCell.append(element('span', 'delivery-meta', stateInfo.note));
-    if (delivery.status === 'failed') {
-      stateCell.append(element('span', 'delivery-meta', `Failed attempts recorded: ${delivery.retryCount} of 3.`));
-    }
-    const recipientCell = document.createElement('td');
-    recipientCell.setAttribute('role', 'cell');
-    recipientCell.append(element('span', 'delivery-recipient-label', 'Recipient'));
-    recipientCell.append(element('span', 'delivery-recipient-text', delivery.recipient || '—'));
-    if (delivery.errorMessage) {
-      const error = element('span', 'delivery-error', delivery.errorMessage);
-      error.dataset.recovering = delivery.status === 'pending' ? 'true' : 'false';
-      recipientCell.append(error);
-    } else if (delivery.status === 'sent' && state.observedAttempts.has(`${notification.id}:${delivery.channel}`)) {
-      const priorError = state.observedAttempts.get(`${notification.id}:${delivery.channel}`).errorMessage;
-      if (priorError) {
-        const recovered = element('span', 'delivery-error', `Recovered. Earlier error: ${priorError}`);
-        recovered.dataset.recovering = 'true';
-        recipientCell.append(recovered);
-      }
-    }
-
-    row.append(channel, stateCell, recipientCell);
-    body.append(row);
-  }
-
-  table.append(head, body);
-  elements.deliveryContent.append(table);
+  elements.aggregateStatus.textContent = aggregateLabel(aggregate);
+  const createdTime = notification.createdAt
+    ? new Date(notification.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : '';
+  elements.deliverySummary.textContent = `${deliveries.length} channel${deliveries.length === 1 ? '' : 's'}${createdTime ? `; created ${createdTime}` : ''}`;
+  renderDispatchMap({
+    title: notification.title,
+    body: notification.body,
+    recipientUserId: notification.recipientUserId,
+    deliveries,
+    notificationId: notification.id,
+    placeholder: false,
+    changedChannels,
+  });
 }
 
 function describeDelivery(delivery) {
@@ -670,14 +632,201 @@ function describeDelivery(delivery) {
   if (delivery.status === 'sent') return `${channel} sent`;
   if (delivery.status === 'failed') return `${channel} failed after ${delivery.retryCount} attempts`;
   if (delivery.retryCount > 0) return `${channel} is retrying after ${delivery.retryCount} failed attempt${delivery.retryCount === 1 ? '' : 's'}`;
-  return `${channel} is pending`;
+  return `${channel} is queued`;
 }
 
 function renderEmptyDelivery() {
-  elements.deliveryContent.replaceChildren(elements.deliveryEmpty);
   elements.deliveryAnnouncement.textContent = '';
   elements.aggregateStatus.hidden = true;
-  elements.deliverySummary.textContent = 'The channel-by-channel result will appear here.';
+  elements.deliverySummary.textContent = 'One direct route. Three attempts on queued routes.';
+  renderDispatchMap({
+    title: elements.inputTitle.value.trim() || 'Your message',
+    body: elements.inputBody.value.trim(),
+    recipientUserId: state.userId,
+    deliveries: CHANNELS.map((channel) => ({ channel, status: null, retryCount: 0, recipient: '' })),
+    notificationId: '',
+    placeholder: true,
+    changedChannels: new Set(),
+  });
+}
+
+function sortDeliveries(deliveries) {
+  return [...deliveries].sort((a, b) => CHANNELS.indexOf(a.channel) - CHANNELS.indexOf(b.channel));
+}
+
+function aggregateLabel(status) {
+  const labels = { delivered: 'Delivered', partial: 'Partial', pending: 'In progress', failed: 'Failed' };
+  return labels[status] || 'In progress';
+}
+
+function renderDispatchMap({ title, body, recipientUserId, deliveries, notificationId, placeholder, changedChannels }) {
+  const source = element('div', `delivery-origin${placeholder ? ' is-preview' : ''}`);
+  const sourceMarker = element('span', 'origin-marker', placeholder ? 'Source' : 'Message');
+  const sourceCopy = element('div', 'origin-copy');
+  sourceCopy.append(
+    element('strong', 'origin-title', title || 'Notification'),
+    element('p', 'origin-body', body || 'A message will branch into its selected delivery channels.'),
+  );
+  if (!placeholder && recipientUserId) {
+    sourceCopy.append(element('p', 'origin-recipient', `Session ${recipientUserId}`));
+  }
+  source.append(sourceMarker, sourceCopy);
+  elements.deliveryContent.replaceChildren(source);
+
+  const laneList = element('ol', 'delivery-lanes');
+  laneList.setAttribute('aria-label', 'Delivery routes');
+  for (const delivery of sortDeliveries(deliveries)) {
+    laneList.append(renderDeliveryLane(delivery, notificationId, placeholder, changedChannels));
+  }
+  elements.deliveryContent.append(laneList);
+
+  if (!placeholder && notificationId) {
+    const errors = groupedProviderErrors(deliveries, notificationId);
+    if (errors.length > 0) elements.deliveryContent.append(renderProviderErrors(errors));
+  }
+}
+
+function renderDeliveryLane(delivery, notificationId, placeholder, changedChannels) {
+  const channel = delivery.channel;
+  const isPush = channel === 'push';
+  const changed = changedChannels?.has(channel);
+  const lane = element('li', `delivery-lane lane-${channel}${placeholder ? ' is-preview' : ''}${changed ? ' is-updated' : ''}`);
+  lane.dataset.channel = channel;
+  const channelCell = element('div', 'lane-channel');
+  channelCell.append(
+    element('strong', 'lane-name', LABELS[channel] || channel),
+    element('span', 'lane-kind', isPush ? 'Direct · SignalR' : 'Queue · worker'),
+  );
+
+  const track = element('div', `lane-track${isPush ? ' direct-track' : ''}`);
+  if (isPush) {
+    const directLine = element('span', 'direct-line');
+    const directStep = element('span', `direct-step ${placeholder ? 'is-waiting' : `is-${delivery.status}`}`);
+    directStep.append(
+      element('span', 'direct-step-number', '1'),
+      element('span', 'direct-step-label', placeholder ? 'Direct' : (delivery.status === 'sent' ? 'Sent' : 'Push')),
+    );
+    track.append(directLine, directStep);
+  } else {
+    track.append(renderAttemptTrack(delivery, placeholder));
+  }
+
+  const outcome = renderLaneOutcome(delivery, notificationId, placeholder);
+  lane.append(channelCell, track, outcome);
+  return lane;
+}
+
+function renderAttemptTrack(delivery, placeholder) {
+  const attempts = element('ol', 'attempt-track');
+  attempts.setAttribute('aria-label', `${LABELS[delivery.channel] || delivery.channel} attempts`);
+  const failedAttempts = Math.min(3, Math.max(0, Number(delivery.retryCount) || 0));
+  const successfulAttempt = delivery.status === 'sent' ? failedAttempts + 1 : 0;
+  const nextAttempt = delivery.status === 'pending' ? failedAttempts + 1 : 0;
+
+  for (let index = 1; index <= 3; index += 1) {
+    let status = 'waiting';
+    let label = `Try ${index}`;
+    if (placeholder) {
+      label = index === 1 ? 'Next' : 'Later';
+    } else if (index <= failedAttempts) {
+      status = 'failed';
+      label = 'Failed';
+    } else if (index === successfulAttempt) {
+      status = 'sent';
+      label = 'Delivered';
+    } else if (index === nextAttempt) {
+      status = 'next';
+      label = 'Next';
+    } else {
+      label = delivery.status === 'failed' ? 'Not reached' : 'Later';
+    }
+
+    const step = element('li', `attempt-node is-${status}`);
+    step.setAttribute('aria-label', `Attempt ${index}: ${label.toLowerCase()}`);
+    step.append(
+      element('span', 'attempt-number', String(index)),
+      element('span', 'attempt-label', label),
+    );
+    attempts.append(step);
+  }
+  return attempts;
+}
+
+function renderLaneOutcome(delivery, notificationId, placeholder) {
+  const channel = delivery.channel;
+  const outcome = element('div', `lane-outcome${placeholder ? ' is-preview' : ` outcome-${delivery.status}`}`);
+  const recipient = placeholder ? '' : (delivery.recipient || '');
+
+  if (placeholder) {
+    outcome.append(
+      element('strong', 'outcome-label', channel === 'push' ? 'Direct on send' : 'Queued on send'),
+      element('span', 'outcome-detail', channel === 'push' ? 'Delivered in real time' : 'Up to 3 attempts'),
+    );
+  } else if (delivery.status === 'sent') {
+    if (channel === 'push') {
+      outcome.append(element('strong', 'outcome-label', 'Sent directly'));
+    } else {
+      const attempt = Math.max(1, (Number(delivery.retryCount) || 0) + 1);
+      outcome.append(
+        element('strong', 'outcome-label', `Delivered · try ${attempt}`),
+        attempt > 1 ? element('span', 'outcome-detail', `Try 1 failed; try ${attempt} delivered`) : element('span', 'outcome-detail', 'Provider accepted the message'),
+      );
+    }
+  } else if (delivery.status === 'failed') {
+    const queueNames = {
+      email: 'email-notifications-error',
+      sms: 'sms-notifications-error',
+      whatsapp: 'whatsapp-notifications-error',
+    };
+    outcome.append(
+      element('strong', 'outcome-label', 'Error queue'),
+      element('span', 'outcome-detail', 'After 3 attempts'),
+      element('code', 'error-queue-name', queueNames[channel] || 'Error queue'),
+    );
+  } else if (delivery.retryCount > 0) {
+    outcome.append(
+      element('strong', 'outcome-label', 'Retrying'),
+      element('span', 'outcome-detail', `${delivery.retryCount} failed; try ${delivery.retryCount + 1} next`),
+    );
+  } else {
+    outcome.append(
+      element('strong', 'outcome-label', channel === 'push' ? 'Sending directly' : 'In queue'),
+      element('span', 'outcome-detail', channel === 'push' ? 'Live delivery' : 'Waiting for worker'),
+    );
+  }
+
+  if (recipient) outcome.append(element('span', 'lane-recipient', `To ${recipient}`));
+  return outcome;
+}
+
+function groupedProviderErrors(deliveries, notificationId) {
+  const groups = new Map();
+  for (const delivery of sortDeliveries(deliveries)) {
+    if (delivery.channel === 'push') continue;
+    const observed = state.observedAttempts.get(`${notificationId}:${delivery.channel}`);
+    const message = delivery.errorMessage || (delivery.status === 'sent' ? observed?.errorMessage : '');
+    if (!message) continue;
+    if (!groups.has(message)) groups.set(message, []);
+    groups.get(message).push(LABELS[delivery.channel] || delivery.channel);
+  }
+  return [...groups].map(([message, channels]) => ({ message, channels }));
+}
+
+function renderProviderErrors(errors) {
+  const section = element('section', 'provider-errors');
+  section.setAttribute('aria-label', 'Provider error details');
+  section.append(element('h3', '', errors.length === 1 ? 'Provider error' : 'Provider errors'));
+  const list = element('ul', 'provider-error-list');
+  for (const error of errors) {
+    const row = element('li', 'provider-error-row');
+    row.append(
+      element('span', 'provider-error-channels', error.channels.join(', ')),
+      element('p', 'provider-error-message', error.message),
+    );
+    list.append(row);
+  }
+  section.append(list);
+  return section;
 }
 
 function relativeTime(value) {
@@ -721,29 +870,39 @@ function renderInbox() {
 
   for (const notification of notifications) {
     const unread = isUnreadPush(notification);
-    const item = element('li', `notification-item${unread ? ' unread' : ''}`);
+    const isOpen = notification.id === state.selectedId;
+    const item = element('li', `notification-item${unread ? ' unread' : ''}${isOpen ? ' is-open' : ''}`);
     item.dataset.notificationId = notification.id;
     const main = element('div', 'notification-main');
     const titleRow = element('div', 'notification-title-row');
-    titleRow.append(
-      element('span', 'notification-title', notification.title || 'Untitled notification'),
-      element('time', 'notification-time', relativeTime(notification.createdAt)),
-    );
-    main.append(titleRow, element('p', 'notification-body', notification.body || ''));
-    const details = element('button', 'notification-details', 'View delivery');
+    const title = element('span', 'notification-title', notification.title || 'Untitled notification');
+    titleRow.append(title, element('time', 'notification-time', relativeTime(notification.createdAt)));
+    const detailsRow = element('div', 'notification-details-row');
+    const outcome = element('span', 'notification-outcome', aggregateLabel(notification.status || 'pending'));
+    outcome.dataset.status = notification.status || 'pending';
+    const channels = sortDeliveries(notification.deliveries ?? [])
+      .map((delivery) => LABELS[delivery.channel] || delivery.channel)
+      .join(', ');
+    detailsRow.append(outcome, element('span', 'notification-channels', channels || 'No channel details'));
+    if (unread) detailsRow.append(element('span', 'notification-unread', 'Unread'));
+    if (isOpen) detailsRow.append(element('span', 'notification-open', 'Shown above'));
+    main.append(titleRow, element('p', 'notification-body', notification.body || ''), detailsRow);
+    const actions = element('div', 'notification-actions');
+    const details = element('button', 'notification-details', isOpen ? 'Viewing' : 'View');
     details.type = 'button';
+    if (isOpen) details.setAttribute('aria-current', 'true');
     details.addEventListener('click', () => { void selectNotification(notification.id); });
-    main.append(details);
-    item.append(main);
+    actions.append(details);
 
     if (unread) {
       const read = element('button', 'text-button read-button', 'Mark as read');
       read.type = 'button';
       read.setAttribute('aria-label', `Mark ${notification.title || 'notification'} as read`);
       read.addEventListener('click', () => { void markAsRead(notification.id); });
-      item.append(read);
+      actions.append(read);
     }
 
+    item.append(main, actions);
     elements.notificationList.append(item);
   }
 }
@@ -815,12 +974,7 @@ function renderRecipientFields() {
 }
 
 function updateScenarioHelp() {
-  const text = {
-    deliver: 'Email, SMS, and WhatsApp deliver normally. Push is delivered in real time.',
-    transient: 'Each queued channel fails once, then recovers on retry. Push is delivered in real time.',
-    permanent: 'Each queued channel fails all 3 attempts. Push is delivered in real time.',
-  };
-  elements.scenarioNote.textContent = text[elements.scenarioSelect.value] || text.deliver;
+  elements.scenarioNote.textContent = 'Push takes a direct path and always succeeds.';
 }
 
 async function startNewSession() {
@@ -847,7 +1001,9 @@ document.querySelectorAll('input[name="channel"]').forEach((input) => {
 });
 
 elements.composerForm.addEventListener('submit', (event) => { void sendNotification(event); });
-elements.scenarioSelect.addEventListener('change', updateScenarioHelp);
+document.querySelectorAll('input[name="scenario"]').forEach((input) => {
+  input.addEventListener('change', updateScenarioHelp);
+});
 elements.newSessionBtn.addEventListener('click', () => { void startNewSession(); });
 elements.toggleUnreadBtn.addEventListener('click', () => {
   state.unreadOnly = !state.unreadOnly;
@@ -870,4 +1026,10 @@ updateScenarioHelp();
 renderUnreadCount();
 renderInbox();
 updateConnection();
+elements.inputTitle.addEventListener('input', () => {
+  if (!state.selectedId) renderEmptyDelivery();
+});
+elements.inputBody.addEventListener('input', () => {
+  if (!state.selectedId) renderEmptyDelivery();
+});
 void Promise.all([connectHub(), loadNotifications(), syncUnreadCount()]);

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f7f6" />
+    <meta name="theme-color" content="#e9edf2" />
     <title>Notify Hub — delivery demo</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/src/app.css" />
@@ -27,10 +27,10 @@
     <main class="page">
       <div class="page-intro">
         <div>
-          <h1>Send and follow a notification</h1>
-          <p>One request, separate delivery paths. Provider responses are simulated.</p>
+          <h1>Route a notification</h1>
+          <p>One message, four independent delivery paths. Provider responses are simulated.</p>
         </div>
-          <a class="inbox-jump" href="#inbox">Inbox <span id="unreadCount" aria-live="polite" aria-atomic="true">0 unread</span></a>
+        <a class="inbox-jump" href="#inbox">Inbox <span id="unreadCount" aria-live="polite" aria-atomic="true">0 unread</span></a>
       </div>
 
       <div class="notice" id="connectionNotice" hidden></div>
@@ -38,21 +38,23 @@
       <div class="workbench">
         <section class="composer" aria-labelledby="composerHeading">
           <div class="section-heading">
-            <h2 id="composerHeading">New notification</h2>
-            <p>Choose the message, routes, and provider response.</p>
+            <h2 id="composerHeading">Compose</h2>
+            <p>Choose the message, routes, and response.</p>
           </div>
 
           <form id="composerForm" novalidate>
-            <div class="field">
-              <label for="inputTitle">Title</label>
-              <input id="inputTitle" name="title" type="text" maxlength="500" value="Your order is ready" aria-describedby="titleError" autocomplete="off" />
-              <p class="field-error" id="titleError"></p>
-            </div>
+            <div class="message-fields">
+              <div class="field">
+                <label for="inputTitle">Title</label>
+                <input id="inputTitle" name="title" type="text" maxlength="500" value="Your order is ready" aria-describedby="titleError" autocomplete="off" />
+                <p class="field-error" id="titleError"></p>
+              </div>
 
-            <div class="field">
-              <label for="inputBody">Message</label>
-              <textarea id="inputBody" name="body" rows="3" maxlength="4000" aria-describedby="bodyError">Order #4821 is ready for collection at the front desk.</textarea>
-              <p class="field-error" id="bodyError"></p>
+              <div class="field">
+                <label for="inputBody">Message</label>
+                <textarea id="inputBody" name="body" rows="2" maxlength="4000" aria-describedby="bodyError">Order #4821 is ready for collection at the front desk.</textarea>
+                <p class="field-error" id="bodyError"></p>
+              </div>
             </div>
 
             <fieldset class="field channel-field" aria-describedby="channelsError">
@@ -66,18 +68,33 @@
               <p class="field-error" id="channelsError"></p>
             </fieldset>
 
-            <div class="recipient-fields" id="recipientFields" aria-live="polite"></div>
-            <p class="form-note">Each send gets a fresh recipient. Push always succeeds.</p>
+            <details class="recipient-editor">
+              <summary>Edit recipients</summary>
+              <p class="recipient-help">These base values stay as entered. Each send uses a fresh test recipient.</p>
+              <div class="recipient-fields" id="recipientFields"></div>
+            </details>
 
-            <div class="field scenario-field">
-              <label for="scenarioSelect">Simulated provider response</label>
-              <select id="scenarioSelect" name="scenario">
-                <option value="deliver">Delivers</option>
-                <option value="transient">Fails once, then recovers</option>
-                <option value="permanent">Fails every attempt</option>
-              </select>
-              <p class="scenario-note" id="scenarioNote">Email, SMS, and WhatsApp use the selected response. Push is delivered in real time.</p>
-            </div>
+            <fieldset class="scenario-field">
+              <legend>Simulated provider response</legend>
+              <div class="scenario-options">
+                <label class="scenario-option">
+                  <input type="radio" name="scenario" value="deliver" checked />
+                  <span class="scenario-name">Delivers</span>
+                  <span class="scenario-consequence">Queued channels succeed.</span>
+                </label>
+                <label class="scenario-option">
+                  <input type="radio" name="scenario" value="transient" />
+                  <span class="scenario-name">Fails once</span>
+                  <span class="scenario-consequence">One failed try, then sent.</span>
+                </label>
+                <label class="scenario-option">
+                  <input type="radio" name="scenario" value="permanent" />
+                  <span class="scenario-name">Fails every time</span>
+                  <span class="scenario-consequence">Three tries, then error queue.</span>
+                </label>
+              </div>
+              <p class="scenario-note" id="scenarioNote">Push takes a direct path and always succeeds.</p>
+            </fieldset>
 
             <p class="form-error" id="formError" role="alert"></p>
             <button class="send-button" id="sendBtn" type="submit">Send notification</button>
@@ -87,18 +104,13 @@
         <section class="delivery" aria-labelledby="deliveryHeading">
           <div class="section-heading delivery-heading">
             <div>
-              <h2 id="deliveryHeading">Delivery progress</h2>
-              <p id="deliverySummary">The channel-by-channel result will appear here.</p>
+              <h2 id="deliveryHeading" tabindex="-1">Delivery progress</h2>
+              <p id="deliverySummary">One direct route and three queued attempts.</p>
             </div>
             <span class="aggregate-status" id="aggregateStatus" hidden></span>
           </div>
           <p class="sr-only" id="deliveryAnnouncement" aria-live="polite" aria-atomic="true"></p>
-          <div class="delivery-content" id="deliveryContent">
-            <div class="delivery-empty" id="deliveryEmpty">
-              <p class="empty-lead">Ready when you are.</p>
-              <p>Send the sample message to watch each channel move independently.</p>
-            </div>
-          </div>
+          <div class="delivery-content" id="deliveryContent"></div>
         </section>
       </div>
 
@@ -121,7 +133,7 @@
         <summary>Technical activity</summary>
         <ol id="activityLog" aria-label="Technical activity log"></ol>
       </details>
-      <footer class="page-footer">Email, SMS, and WhatsApp are handled by simulated providers.</footer>
+      <footer class="page-footer">Email, SMS, and WhatsApp use simulated providers. Push is delivered in real time.</footer>
     </main>
 
     <script type="module" src="/src/app.js"></script>
