@@ -39,8 +39,25 @@ public class NotificationDelivery
 
     public void MarkAsSent()
     {
+        if (Status == DeliveryStatus.Sent)
+            return;
+
         Status = DeliveryStatus.Sent;
         SentAt = DateTime.UtcNow;
+        ErrorMessage = null;
+        _onStatusChanged();
+    }
+
+    public void RecordFailedAttempt(string errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+            throw new ArgumentException("Error message cannot be empty.", nameof(errorMessage));
+
+        if (Status == DeliveryStatus.Sent)
+            return;
+
+        ErrorMessage = errorMessage;
+        RetryCount++;
         _onStatusChanged();
     }
 
@@ -49,9 +66,11 @@ public class NotificationDelivery
         if (string.IsNullOrWhiteSpace(errorMessage))
             throw new ArgumentException("Error message cannot be empty.", nameof(errorMessage));
 
+        if (Status == DeliveryStatus.Sent)
+            return;
+
         Status = DeliveryStatus.Failed;
         ErrorMessage = errorMessage;
-        RetryCount++;
         _onStatusChanged();
     }
 }

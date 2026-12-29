@@ -38,6 +38,10 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
         builder.Property(n => n.CreatedAt).IsRequired();
         builder.Property(n => n.UpdatedAt).IsRequired();
 
+        builder.Property(n => n.Version)
+            .IsConcurrencyToken()
+            .IsRequired();
+
         builder.Navigation(n => n.Deliveries)
             .HasField("_deliveries")
             .UsePropertyAccessMode(PropertyAccessMode.Field);
