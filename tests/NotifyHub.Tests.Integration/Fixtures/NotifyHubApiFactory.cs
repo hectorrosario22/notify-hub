@@ -1,12 +1,13 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace NotifyHub.Tests.Integration.Fixtures;
 
 /// <summary>
 /// Integration test factory that connects to infrastructure services
-/// started via docker compose (postgres + rabbitmq).
+/// started via docker compose (postgres + rabbitmq) and hosts the API plus the three workers.
 /// Run `docker compose up postgres rabbitmq -d` before running integration tests.
 /// </summary>
 public class NotifyHubApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
@@ -16,6 +17,8 @@ public class NotifyHubApiFactory : WebApplicationFactory<Program>, IAsyncLifetim
 
     private const string TestDbConnection =
         "Host=localhost;Port=5432;Database=notifyhub_test;Username=notifyhub;Password=notifyhub";
+
+    private readonly List<IHost> _workerHosts = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -42,7 +45,37 @@ public class NotifyHubApiFactory : WebApplicationFactory<Program>, IAsyncLifetim
             createCmd.CommandText = "CREATE DATABASE notifyhub_test";
             await createCmd.ExecuteNonQueryAsync();
         }
+
+        var workerArgs = new[]
+        {
+            $"--ConnectionStrings:Default={TestDbConnection}",
+            "--RabbitMQ:Host=localhost",
+            "--RabbitMQ:Username=notifyhub",
+            "--RabbitMQ:Password=notifyhub"
+        };
+
+        var hosts = new[]
+        {
+            NotifyHub.Worker.Email.WorkerHost.Build(workerArgs),
+            NotifyHub.Worker.Sms.WorkerHost.Build(workerArgs),
+            NotifyHub.Worker.WhatsApp.WorkerHost.Build(workerArgs)
+        };
+
+        foreach (var host in hosts)
+        {
+            await host.StartAsync();
+            _workerHosts.Add(host);
+        }
     }
 
-    public new Task DisposeAsync() => Task.CompletedTask;
+    public new async Task DisposeAsync()
+    {
+        foreach (var host in _workerHosts)
+        {
+            await host.StopAsync();
+            host.Dispose();
+        }
+
+        await base.DisposeAsync();
+    }
 }
