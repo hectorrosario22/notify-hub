@@ -8,5 +8,8 @@
   },
   "devDependencies": {
     "vite": "^6.3.2"
+  },
+  "dependencies": {
+    "@microsoft/signalr": "^8.0.29"
   }
 }

@@ -12,7 +12,7 @@ public class CreateNotificationTests(NotifyHubApiFactory factory)
     private readonly HttpClient _client = factory.CreateClient();
 
     [Fact]
-    public async Task Post_ValidRequest_Returns202WithResponse()
+    public async Task Post_ValidRequest_Returns201WithResponse()
     {
         var request = new CreateNotificationRequest(
             Guid.NewGuid(),

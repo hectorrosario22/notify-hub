@@ -282,4 +282,25 @@ public class CreateNotificationEndpointTests
         Assert.Single(sentMessages.OfType<SendEmailMessage>());
         Assert.Single(sentMessages.OfType<SendSmsMessage>());
     }
+
+    [Fact]
+    public async Task HandleAsync_WithPushChannel_PersistsPushDeliveryAlreadySentWithoutSecondUpdate()
+    {
+        var request = new CreateNotificationRequest(Guid.NewGuid(), "Title", "Body",
+            new Dictionary<string, string> { { "push", "device-token" }, { "email", "user@example.com" } });
+        SetupValidValidator(request);
+        Notification? persisted = null;
+        _repository.AddAsync(Arg.Any<Notification>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                persisted = call.Arg<Notification>();
+                return Task.CompletedTask;
+            });
+
+        await CallEndpoint(request);
+
+        Assert.NotNull(persisted);
+        Assert.Equal(DeliveryStatus.Sent, persisted!.Deliveries.Single(d => d.Channel == Channel.Push).Status);
+        await _repository.Received(1).AddAsync(Arg.Any<Notification>(), Arg.Any<CancellationToken>());
+    }
 }

@@ -20,12 +20,9 @@ public sealed class MarkAsReadEndpoint : IEndpoint
         IHubContext<NotificationsHub> hubContext,
         CancellationToken ct)
     {
-        var notification = await repository.GetByIdAsync(id, ct);
+        var notification = await repository.MarkAsReadAsync(id, ct);
         if (notification is null)
             return Results.NotFound();
-
-        notification.MarkAsRead();
-        await repository.UpdateAsync(notification, ct);
 
         var unreadCount = await repository.GetUnreadCountAsync(notification.RecipientUserId, ct);
         await hubContext.Clients.Group(notification.RecipientUserId.ToString())

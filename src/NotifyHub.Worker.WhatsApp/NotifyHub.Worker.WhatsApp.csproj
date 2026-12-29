@@ -18,5 +18,6 @@
   <ItemGroup>
     <ProjectReference Include="..\NotifyHub.Contracts\NotifyHub.Contracts.csproj" />
     <ProjectReference Include="..\NotifyHub.Infrastructure\NotifyHub.Infrastructure.csproj" />
+    <ProjectReference Include="..\NotifyHub.Worker.Common\NotifyHub.Worker.Common.csproj" />
   </ItemGroup>
 </Project>

@@ -11,16 +11,16 @@ This file provides guidance to AI agents when working with code in this reposito
 | Domain entities (Core) | ✅ Complete — `Notification`, `NotificationDelivery`, enums, `RefreshStatus` |
 | Data contracts | ✅ Complete — request/response DTOs, `INotificationRepository` |
 | Infrastructure (EF Core / PostgreSQL) | ✅ Complete — DbContext, entity configs, repository, `MarkAllAsReadAsync` |
-| DB migrations | ✅ Complete — InitialCreate (notifications + notification_deliveries) |
+| DB migrations | ✅ Complete — InitialCreate (notifications + notification_deliveries), AddNotificationConcurrencyVersion (`version`) |
 | docker compose / infrastructure files | ✅ Complete — `compose.yml` with PostgreSQL, RabbitMQ, API, 3 workers |
 | API endpoints (ASP.NET Core) | ✅ Complete — 6 endpoints with FluentValidation |
 | SignalR Hub | ✅ Complete — `NotificationsHub` with group management |
-| RabbitMQ / MassTransit integration | ✅ Complete — publishing from API, consumers in workers |
-| Worker Services (Email, SMS, WhatsApp) | ✅ Complete — fake providers with MassTransit consumers |
-| Unit tests | ✅ 90 tests passing |
-| Integration tests | ✅ 10 tests passing (compose-managed PostgreSQL + RabbitMQ) |
+| RabbitMQ / Rebus integration | ✅ Complete — one-way publishing from API, handlers in workers with retries and error queues |
+| Worker Services (Email, SMS, WhatsApp) | ✅ Complete — simulated fake senders with Rebus handlers |
+| Unit tests | ✅ 105 tests passing |
+| Integration tests | ✅ 14 tests passing (compose-managed PostgreSQL + RabbitMQ, API + workers hosted in-process) |
 | Dockerfiles | ✅ Complete — multi-stage for API (aspnet) and workers (runtime) |
-| Demo UI (M5) | ⬜ Not started |
+| Demo UI (M5) | ✅ Complete — Vite app in `demo/` |
 
 ## What This Is
 
@@ -33,16 +33,16 @@ This file provides guidance to AI agents when working with code in this reposito
 | Framework | .NET 10.0 / C# 13 |
 | API | ASP.NET Core Minimal APIs (vertical slice `IEndpoint` pattern) |
 | Real-time | SignalR (`NotificationsHub`) |
-| Async messaging | RabbitMQ via MassTransit 9.1 |
-| Workers | .NET Worker Services (one per async channel) |
+| Async messaging | RabbitMQ via Rebus 8.9 |
+| Workers | .NET Worker Services (one per async channel), shared `NotifyHub.Worker.Common` processing helper |
 | ORM | Entity Framework Core 10 (Npgsql provider) |
 | Database | PostgreSQL 17 |
 | Validation | FluentValidation 12 |
 | Infrastructure | docker compose |
-| Email | Fake provider (logs + simulates latency) — swap for SendGrid/SMTP |
-| SMS | Fake provider — swap for real SMS provider |
-| WhatsApp | Fake provider — swap for Meta Cloud API |
-| Testing | xUnit 2.9, NSubstitute 5.3, coverlet |
+| Email | Simulated `FakeEmailSender` behind `IEmailSender` — swap implementation in `WorkerHost.cs` |
+| SMS | Simulated `FakeSmsSender` behind `ISmsSender` — swap implementation in `WorkerHost.cs` |
+| WhatsApp | Simulated `FakeWhatsAppSender` behind `IWhatsAppSender` — swap implementation in `WorkerHost.cs` |
+| Testing | xUnit 2.9, NSubstitute 5.3, coverlet; integration tests use compose services |
 
 ## Architecture
 
@@ -61,27 +61,28 @@ All workers → PostgreSQL (update delivery status)
 ```
 src/
   NotifyHub.Core/           ← Domain entities, enums, interfaces
-  NotifyHub.Contracts/      ← Request/response DTOs, MassTransit messages
+  NotifyHub.Contracts/      ← Request/response DTOs, Rebus message contracts
   NotifyHub.Infrastructure/ ← EF Core DbContext, repository implementations
   NotifyHub.Api/            ← ASP.NET Core endpoints, SignalR hub, middleware
-  NotifyHub.Worker.Email/   ← MassTransit consumer → FakeEmailSender
-  NotifyHub.Worker.Sms/     ← MassTransit consumer → FakeSmsSender
-  NotifyHub.Worker.WhatsApp/← MassTransit consumer → FakeWhatsAppSender
+  NotifyHub.Worker.Common/  ← Shared delivery attempt processor and fake-provider failure simulation
+  NotifyHub.Worker.Email/   ← Rebus handler → IEmailSender → FakeEmailSender
+  NotifyHub.Worker.Sms/     ← Rebus handler → ISmsSender → FakeSmsSender
+  NotifyHub.Worker.WhatsApp/← Rebus handler → IWhatsAppSender → FakeWhatsAppSender
 tests/
-  NotifyHub.Tests.Unit/     ← Pure domain + endpoint handler tests (90 tests)
-  NotifyHub.Tests.Integration/ ← Real DB + RabbitMQ via compose (10 tests)
+  NotifyHub.Tests.Unit/     ← Pure domain, endpoint handler, worker handler tests (105 tests)
+  NotifyHub.Tests.Integration/ ← Real PostgreSQL + RabbitMQ via compose, API + workers (14 tests)
 demo/
-  index.html / app.js / app.css ← Vanilla JS test UI for manual SignalR testing
+  Vite demo (vanilla JavaScript, CSS, and SignalR client) for composing notifications, following delivery progress, and managing the push inbox
 ```
 
 ## Database Schema
 
 Two tables:
 
-- **Notifications** — canonical record per notification (`id`, `recipient_user_id`, `title`, `body`, `status` [pending/partial/delivered/failed], `is_read`, `read_at`, `metadata` jsonb, timestamps)
-- **NotificationDeliveries** — one row per channel per notification (`notification_id` FK, `channel` [push/email/sms/whatsapp], `status` [pending/sent/failed], `recipient`, `retry_count`, `error_message`, `channel_metadata` jsonb, `sent_at`)
+- **notifications** — canonical record per notification (`id`, `recipient_user_id`, `title`, `body`, `status` [pending/partial/delivered/failed], `is_read`, `read_at`, `created_at`, `updated_at`, `version` optimistic concurrency token)
+- **notification_deliveries** — one row per channel per notification (`id`, `notification_id` FK, `channel` [push/email/sms/whatsapp], `status` [pending/sent/failed], `recipient`, `retry_count`, `error_message`, `sent_at`, `created_at`)
 
-`status` on Notifications is the aggregate across all deliveries (partial if any channel fails). `is_read`/`read_at` apply only to push. `channel_metadata` stores channel-specific fields (email subject, WhatsApp template ID, etc.) as JSON to avoid sparse columns.
+`status` on notifications is the aggregate across all deliveries (partial if some are sent and some failed). `is_read`/`read_at` apply only to push. There are no JSON metadata columns. `version` is a concurrency token updated with every aggregate change; repository delivery updates retry on conflict so concurrent workers do not lose the final aggregate status.
 
 ## API Surface
 
@@ -100,7 +101,7 @@ Hub: `NotificationsHub` at `/hubs/notifications`. Clients join a group keyed by 
 
 | Event | When | Payload |
 |---|---|---|
-| `NewNotification` | Push notification created | `{ id, title, body, metadata }` |
+| `NewNotification` | Push notification created | Full `NotificationResponse` (same shape as `POST /notifications`) |
 | `UnreadCountUpdated` | Notification created or marked read | `{ count: N }` |
 
 ## Git Workflow
@@ -175,11 +176,11 @@ Test organization:
 
 ### Running Integration Tests
 
-Integration tests require PostgreSQL and RabbitMQ running via compose:
+Integration tests require PostgreSQL and RabbitMQ running via compose (or `podman-compose`). They do not use Testcontainers:
 
 ```bash
 docker compose up postgres rabbitmq -d
-dotnet test
+dotnet test tests/NotifyHub.Tests.Integration
 ```
 
 ### Domain-Driven Design (DDD)
@@ -190,7 +191,8 @@ The domain layer (`NotifyHub.Core`) follows strict DDD patterns already establis
 - **No anemic models** — behavior lives on entities, not in services or handlers
 - **`Notification` is the aggregate root**; `NotificationDelivery` is owned by it and cannot exist independently
 - **Status aggregation** (`RecalculateStatus`) is computed inside the aggregate when delivery statuses change — do not calculate it outside
-- **`RefreshStatus()`** must be called explicitly after `MarkAsSent()`/`MarkAsFailed()` on DB-loaded entities (delivery callback is no-op when loaded from DB)
+- **`RefreshStatus()`** is called by the repository when updating a delivery on a DB-loaded entity (delivery callback is no-op when loaded from DB)
+- Failed attempts are recorded with `RecordFailedAttempt()` (increments `retry_count`, keeps the delivery pending); `MarkAsFailed()` is only called by the second-level `IFailed<T>` handler after Rebus exhausts retries. `MarkAsSent()` clears any previous error message.
 
 ### Code Style
 
@@ -204,16 +206,17 @@ Enforced via `.editorconfig` at the repo root. Key rules:
 
 ### Extensibility Convention
 
-Adding a new channel (e.g. Telegram) requires: a new RabbitMQ queue, a new Worker Service, and no schema changes — `channel_metadata` jsonb handles channel-specific data generically.
+Adding a new channel (e.g. Telegram) requires a new message contract, RabbitMQ queue, Worker Service, handler (including `IFailed<T>` handling through `NotificationDeliveryProcessor`), and routing in `CreateNotificationEndpoint`. No schema change is needed if the existing delivery fields are sufficient; there is no generic JSON metadata column.
 
 ## Infrastructure
 
 All infrastructure runs via docker compose:
 
 ```bash
-cp .env.example .env     # provider credentials optional for local dev
-docker compose up -d      # starts PostgreSQL, RabbitMQ, API (port 5000), 3 workers
+docker compose up -d --build  # starts PostgreSQL, RabbitMQ, API (port 5000), 3 workers, demo (port 5173)
 ```
+
+No provider credentials are needed; the channel senders are fake. Reserved recipient substrings `transient-fail` and `permanent-fail` simulate transient and permanent failures in the fake senders.
 
 - API: `http://localhost:5000`
 - RabbitMQ Management: `http://localhost:15672` (notifyhub/notifyhub)

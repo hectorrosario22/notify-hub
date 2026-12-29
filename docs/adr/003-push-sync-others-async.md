@@ -31,7 +31,7 @@ When a notification request arrives at the API, each channel must be dispatched.
 
 ## Reasons for email/SMS/WhatsApp being asynchronous
 
-- **External provider calls are slow and unreliable.** SendGrid, SMS providers, and Meta Cloud API all introduce network latency and potential failures. Performing these inline would slow every notification request and couple API availability to third-party uptime.
+- **External provider calls are slow and unreliable.** Real email, SMS, and WhatsApp providers introduce network latency and potential failures (the repository currently uses simulated fake senders). Performing these inline would slow every notification request and couple API availability to third-party uptime.
 - **Retry semantics are naturally supported by the queue.** If a provider call fails, Rebus retries up to 3 times before moving the message to the error queue. No retry logic is needed in the API.
 - **Independent scaling.** Each worker can be scaled independently based on queue depth, without affecting the API.
 
@@ -39,6 +39,6 @@ When a notification request arrives at the API, each channel must be dispatched.
 
 ## Consequences
 
-- The API always returns `202 Accepted` — delivery is never guaranteed at request time, even for push.
+- The API returns `201 Created` with the persisted notification; async delivery is never guaranteed at request time, and push is only guaranteed to be persisted as sent (a disconnected client does not receive the SignalR event).
 - Push delivery status transitions to `sent` synchronously; async channels start at `pending` and update when the worker processes them.
 - If a client is not connected to the SignalR hub, the push delivery is still recorded, but the real-time event is lost (not queued for retry). This is an explicit tradeoff for simplicity.

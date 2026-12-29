@@ -17,6 +17,7 @@ public class Notification
     public DateTime? ReadAt { get; private set; }
     public DateTime CreatedAt { get; private set; }
     public DateTime UpdatedAt { get; private set; }
+    public Guid Version { get; private set; } = Guid.NewGuid();
     public IReadOnlyCollection<NotificationDelivery> Deliveries => _deliveries.AsReadOnly();
 
     public static Notification Create(
@@ -82,6 +83,7 @@ public class Notification
         IsRead = true;
         ReadAt = DateTime.UtcNow;
         UpdatedAt = DateTime.UtcNow;
+        Version = Guid.NewGuid();
     }
 
     /// <summary>
@@ -103,5 +105,6 @@ public class Notification
         };
 
         UpdatedAt = DateTime.UtcNow;
+        Version = Guid.NewGuid();
     }
 }

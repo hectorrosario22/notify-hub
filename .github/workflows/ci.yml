@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  NODE_VERSION: '22'
+
+jobs:
+  build-and-test:
+    name: Build, test and build demo
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: notifyhub
+          POSTGRES_USER: notifyhub
+          POSTGRES_PASSWORD: notifyhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U notifyhub"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+      rabbitmq:
+        image: rabbitmq:4-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: notifyhub
+          RABBITMQ_DEFAULT_PASS: notifyhub
+        ports:
+          - 5672:5672
+          - 15672:15672
+        options: >-
+          --health-cmd "nc -z 127.0.0.1 5672"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: demo/package-lock.json
+
+      - name: Restore
+        run: dotnet restore NotifyHub.slnx
+
+      - name: Build
+        run: dotnet build NotifyHub.slnx --configuration Release --no-restore
+
+      - name: Unit tests
+        run: dotnet test tests/NotifyHub.Tests.Unit/NotifyHub.Tests.Unit.csproj --configuration Release --no-build
+
+      - name: Integration tests
+        run: dotnet test tests/NotifyHub.Tests.Integration/NotifyHub.Tests.Integration.csproj --configuration Release --no-build
+
+      - name: Install demo dependencies
+        working-directory: demo
+        run: npm ci
+
+      - name: Build demo
+        working-directory: demo
+        run: npm run build

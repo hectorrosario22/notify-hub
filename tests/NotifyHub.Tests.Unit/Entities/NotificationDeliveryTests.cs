@@ -65,24 +65,82 @@ public class NotificationDeliveryTests
     }
 
     [Fact]
-    public void MarkAsFailed_IncrementsRetryCount()
+    public void RecordFailedAttempt_IncrementsRetryCount()
     {
         var delivery = CreateDelivery();
 
-        delivery.MarkAsFailed("Connection timeout");
+        delivery.RecordFailedAttempt("Connection timeout");
 
         Assert.Equal(1, delivery.RetryCount);
     }
 
     [Fact]
-    public void MarkAsFailed_CalledTwice_IncrementsRetryCountToTwo()
+    public void RecordFailedAttempt_CalledTwice_IncrementsRetryCountToTwo()
     {
         var delivery = CreateDelivery();
 
-        delivery.MarkAsFailed("First failure");
-        delivery.MarkAsFailed("Second failure");
+        delivery.RecordFailedAttempt("First failure");
+        delivery.RecordFailedAttempt("Second failure");
 
         Assert.Equal(2, delivery.RetryCount);
+    }
+
+    [Fact]
+    public void RecordFailedAttempt_SetsErrorMessageAndKeepsStatusPending()
+    {
+        var delivery = CreateDelivery();
+
+        delivery.RecordFailedAttempt("Transient failure");
+
+        Assert.Equal(DeliveryStatus.Pending, delivery.Status);
+        Assert.Equal("Transient failure", delivery.ErrorMessage);
+    }
+
+    [Fact]
+    public void RecordFailedAttempt_InvokesOnStatusChangedCallback()
+    {
+        var callbackInvoked = false;
+        var delivery = CreateDelivery(onStatusChanged: () => callbackInvoked = true);
+
+        delivery.RecordFailedAttempt("error");
+
+        Assert.True(callbackInvoked);
+    }
+
+    [Fact]
+    public void MarkAsFailed_AfterRecordFailedAttempt_DoesNotIncrementRetryCountAgain()
+    {
+        var delivery = CreateDelivery();
+        delivery.RecordFailedAttempt("Attempt failed");
+
+        delivery.MarkAsFailed("Attempt failed");
+
+        Assert.Equal(DeliveryStatus.Failed, delivery.Status);
+        Assert.Equal(1, delivery.RetryCount);
+    }
+
+    [Fact]
+    public void MarkAsSent_ClearsPreviousErrorMessage()
+    {
+        var delivery = CreateDelivery();
+        delivery.RecordFailedAttempt("Transient failure");
+
+        delivery.MarkAsSent();
+
+        Assert.Equal(DeliveryStatus.Sent, delivery.Status);
+        Assert.Null(delivery.ErrorMessage);
+    }
+
+    [Fact]
+    public void MarkAsFailed_WhenAlreadySent_DoesNotOverwriteSentState()
+    {
+        var delivery = CreateDelivery();
+        delivery.MarkAsSent();
+
+        delivery.MarkAsFailed("Late failure");
+
+        Assert.Equal(DeliveryStatus.Sent, delivery.Status);
+        Assert.Null(delivery.ErrorMessage);
     }
 
     [Fact]
