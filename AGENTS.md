@@ -34,11 +34,6 @@ Run these from the repository root.
 
 The full process is in [Pull Request Process](CONTRIBUTING.md#pull-request-process).
 
-## Boundaries
-
-- Ask before changing a decision recorded in [docs/adr/](docs/adr/), for example by sending push through RabbitMQ.
-- Ask before adding a feature that [README.md](README.md#overview) lists as out of scope.
-
 ## Documents
 
 - [README.md](README.md) describes the service, its API, its database schema and the simulated providers.
