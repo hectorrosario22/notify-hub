@@ -316,11 +316,11 @@ Using Docker Compose:
    ```
    With Podman use `podman-compose up --build`.
 2. Open the demo UI at `http://localhost:5173` (API at `http://localhost:5000`, RabbitMQ management at `http://localhost:15672` with `notifyhub` / `notifyhub`).
-3. Click the regenerate button to generate a `recipientUserId`.
-4. Fill in the notification form and select one or more channels.
-5. Watch the bell icon update in real time for push notifications.
-6. Open the Deliveries tab to inspect per-channel status, retry count, and errors.
-7. To see retries, send an email to a `transient-fail-...` recipient; to see a permanent failure, use a `permanent-fail-...` recipient and check the delivery status/error queue.
+3. The demo creates a `recipientUserId` for the current recipient session. Use **New session** to generate another one.
+4. The form has a sample notification and all four channels selected. Choose a simulated provider response, then send it; each send uses a unique recipient.
+5. Follow each channel's delivery state in the progress ledger. Worker delivery updates are polled from the API; push and unread-count changes also arrive through SignalR.
+6. The inbox lists notifications sent through any channel. Only notifications with a push delivery can be unread or marked as read.
+7. The providers are simulated. “Fails once, then recovers” uses a `transient-fail` recipient; “Fails every attempt” uses a `permanent-fail` recipient and ends failed after 3 attempts.
 
 To run the API locally outside Compose:
 
@@ -330,7 +330,7 @@ cd src/NotifyHub.Api
 dotnet run
 ```
 
-The demo UI source is in `demo/` (Vite + vanilla JavaScript). Build it with `cd demo && npm ci && npm run build`.
+The demo UI source is in `demo/` (Vite + vanilla JavaScript and the SignalR client). Run it with `cd demo && npm ci && npm run dev`; build it with `cd demo && npm run build`.
 
 ## Tests
 
